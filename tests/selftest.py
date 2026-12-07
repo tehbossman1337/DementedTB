@@ -777,7 +777,7 @@ _ro = os.path.join(_d4, "ro"); os.makedirs(os.path.join(_ro, "Demented Toolbox.a
 if os.name != "nt" and os.geteuid() != 0:
     check("Mac update moves a stuck copy into Applications", _up4.mac_target(os.path.join(_ro, "Demented Toolbox.app")).endswith("Applications/Demented Toolbox.app"))
 check("Mac update keeps an app in a writable folder (external drive) where it is", _up4.mac_target(os.path.join(_d4, "Demented Toolbox.app")) == os.path.join(_d4, "Demented Toolbox.app"))
-check("Mac update moves a translocated copy", _up4.mac_target("/private/var/folders/x/AppTranslocation/ABC/d/Demented Toolbox.app").endswith("Applications/Demented Toolbox.app"))
+if os.name != "nt": check("Mac update moves a translocated copy", _up4.mac_target("/private/var/folders/x/AppTranslocation/ABC/d/Demented Toolbox.app").endswith("Applications/Demented Toolbox.app"))
 os.chmod(_ro, 0o755)
 _ms4 = _rl4.mac_script("/Applications/Demented Toolbox.app", 4242, "/tmp/dt-update-x/Demented Toolbox.app")
 check("mac helper installs fresh when the app isn't there yet", "if [ ! -e" in _ms4)

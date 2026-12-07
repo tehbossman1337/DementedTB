@@ -1,6 +1,6 @@
 // App polish: restore from the sign-in screen, update note, appearance, keyboard, dialogs that never get stuck.
 // Usage: UPDATED=1 stack; node ui_polish_test.js <appUrl> <licenseKey> <shotsDir>
-const { chromium } = require('playwright');
+const chromium = require('playwright')[process.env.PW_BROWSER || 'chromium'];  // PW_BROWSER=webkit: the engine the Mac app uses
 const [, , APP, KEY, OUT] = process.argv; let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.log('FAIL:', m); } };
 (async () => {
   const b = await chromium.launch(); const p = await (await b.newContext({ viewport: { width: 1500, height: 940 } })).newPage(); const errs = [];

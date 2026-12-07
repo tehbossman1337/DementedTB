@@ -1,0 +1,51 @@
+name: Mac stress test
+permissions:
+  contents: read
+on:
+  workflow_dispatch:
+jobs:
+  stress:
+    # Three full rounds on each kind of Mac: big data + load, the whole UI in Safari's engine, then install, 3 updates in a row and 3 restarts.
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [{ runner: macos-latest, arch: arm64 }, { runner: macos-15-intel, arch: intel }]
+        round: [1, 2, 3]
+    runs-on: ${{ matrix.mac.runner }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.13" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: python -m pip install pyinstaller pywebview cryptography pillow
+      - name: Self-test
+        run: python tests/selftest.py
+      - name: Stress (big mailbox, 3,000 bot posts, 12 people clicking at once, backups)
+        run: python -u tests/stress/stress.py --scale 1 --report "stress-${{ matrix.mac.arch }}-${{ matrix.round }}.json"
+      - name: Whole UI in WebKit (the engine inside the Mac app)
+        run: |
+          npm install -g playwright@1 >/dev/null && npx playwright install webkit
+          export NODE_PATH=$(npm root -g) PW_BROWSER=webkit
+          tests/run_ui.sh "$PWD/shots" ui_test ui_inv_test ui_features_test ui_inbox_test ui_vault_test ui_tracker2_test ui_arsenal2_test ui_polish_test
+      - name: Build app and .dmg
+        run: |
+          printf 'BUILD = %s\nREPO = "%s"\n' "${{ github.run_number }}" "${{ github.repository }}" > app/dt/build_info.py
+          python -m PyInstaller --noconfirm --windowed --onedir --name DementedToolbox --icon app/app.icns --osx-bundle-identifier com.dementedtoolbox.app \
+            --paths app --add-data "app/web:web" --add-data "app/app.ico:." --collect-all webview app/main.py >/dev/null
+          mv dist/DementedToolbox.app "dist/Demented Toolbox.app"
+          codesign --force --deep --sign - "dist/Demented Toolbox.app"
+          "dist/Demented Toolbox.app/Contents/MacOS/DementedToolbox" --check
+          mkdir -p dmg && ditto "dist/Demented Toolbox.app" "dmg/Demented Toolbox.app" && ln -s /Applications dmg/Applications
+          for i in 1 2 3 4 5; do hdiutil create -volname "Demented Toolbox" -srcfolder dmg -ov -format UDZO DementedToolbox.dmg && break; sleep 10; done
+      - name: Install, 3 updates in a row, 3 quit-and-reopens
+        run: UPDATES=3 RESTARTS=3 ./tests/e2e/mac_test.sh DementedToolbox.dmg e2e_out
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stress-${{ matrix.mac.arch }}-round${{ matrix.round }}
+          path: |
+            stress-*.json
+            shots
+            e2e_out

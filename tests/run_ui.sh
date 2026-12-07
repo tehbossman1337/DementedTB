@@ -1,0 +1,19 @@
+#!/bin/bash
+# Runs each UI test against a fresh app with demo data. Usage: tests/run_ui.sh shotsDir test1 test2 ...   (PW_BROWSER=webkit for Safari's engine)
+cd "$(dirname "$0")"; OUT="$1"; shift; mkdir -p "$OUT"; FAILED=0
+for t in "$@"; do
+  pkill -f "python.* dev_stack.py" 2>/dev/null; sleep 1; rm -f /tmp/ds.out
+  if [ "$t" = ui_polish_test ]; then U=1; else U=0; fi
+  (INBOX_LIVE=1 UPDATED=$U python3 dev_stack.py > /tmp/ds.out 2>/tmp/ds.err &)
+  for i in $(seq 60); do [ -s /tmp/ds.out ] && break; sleep 1; done
+  J=$(head -1 /tmp/ds.out); APP=$(echo "$J" | python3 -c "import json,sys;print(json.load(sys.stdin)['app'])"); KEY=$(echo "$J" | python3 -c "import json,sys;print(json.load(sys.stdin)['key'])")
+  res=$(timeout 300 node "$t.js" "$APP" "$KEY" "$OUT" 2>&1); code=$?
+  if [ $code -ne 0 ]; then  # one retry: a cold first page load on a busy runner can miss a 30s wait
+    echo "-- $t failed once, retrying: $(echo "$res" | tail -3 | tr '\n' ' ')"
+    res=$(timeout 300 node "$t.js" "$APP" "$KEY" "$OUT" 2>&1); code=$?
+  fi
+  echo "== $t: $(echo "$res" | tail -4 | tr '\n' ' ')"
+  [ $code -ne 0 ] && FAILED=1
+done
+pkill -f "python.* dev_stack.py" 2>/dev/null
+exit $FAILED

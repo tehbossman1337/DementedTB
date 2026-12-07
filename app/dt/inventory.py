@@ -55,9 +55,9 @@ def r2(x):
 # ------------------------------------------------------------------ settings, lists, fees, currencies
 def seed(c):
     if not c.execute("SELECT 1 FROM inv_fees LIMIT 1").fetchone():
-        c.executemany("INSERT INTO inv_fees VALUES(?,?,?,?,?)", [(f["platform"], f["fee_pct"], f["fixed"], f["processing"], f["notes"]) for f in DATA["fees"]])
+        c.executemany("INSERT OR IGNORE INTO inv_fees VALUES(?,?,?,?,?)", [(f["platform"], f["fee_pct"], f["fixed"], f["processing"], f["notes"]) for f in DATA["fees"]])
     if not c.execute("SELECT 1 FROM inv_currencies LIMIT 1").fetchone():
-        c.executemany("INSERT INTO inv_currencies VALUES(?,?,?)", [(f["code"], f["name"], f["rate"]) for f in DATA["currencies"]])
+        c.executemany("INSERT OR IGNORE INTO inv_currencies VALUES(?,?,?)", [(f["code"], f["name"], f["rate"]) for f in DATA["currencies"]])
     c.commit()
 
 

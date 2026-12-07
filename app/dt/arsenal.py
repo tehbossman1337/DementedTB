@@ -274,11 +274,10 @@ def link_checkout(c, cid):
     r = c.execute("SELECT * FROM checkouts WHERE id=?", (cid,)).fetchone()
     if not r or r["match_status"] in ("matched", "rejected") or r["deleted_at"]:
         return
-    orders = db.rows(c, "SELECT * FROM orders")
     taken = {x[0] for x in c.execute("SELECT link_order_id FROM checkouts WHERE link_order_id IS NOT NULL AND match_status='matched' AND id!=?", (cid,))}
     n = _norm_no(r["order_number"])
     if n:
-        for o in orders:
+        for o in db.rows(c, "SELECT id, order_number FROM orders"):
             if _norm_no(o["order_number"]) == n and o["id"] not in taken:
                 c.execute("UPDATE checkouts SET link_order_id=?, match_status='matched' WHERE id=?", (o["id"], cid))
                 c.commit()
@@ -289,33 +288,65 @@ def link_checkout(c, cid):
     except ValueError:
         return
     best = None
-    for o in orders:
-        if o["id"] in taken or not o["order_date"] or (r["store"] and r["store"].lower() not in o["retailer"].lower() and o["retailer"].lower() not in r["store"].lower()):
-            continue
-        try:
-            dd = abs((datetime.strptime(o["order_date"][:10], "%Y-%m-%d") - t).days)
-        except ValueError:
-            continue
-        if dd > 3:
-            continue
-        score = dd
-        if r["price"] is not None and o["total"]:
-            if abs(o["total"] - r["price"] * r["qty"]) / max(o["total"], 1) > 0.25:
-                continue
-        elif o["total"] is None:
-            score += 1
-        if r["email"] and o["account"] and r["email"].lower() == o["account"].lower():
-            score -= 2
-        if best is None or score < best[0]:
-            best = (score, o)
+    lo, hi = (t - timedelta(days=3)).strftime("%Y-%m-%d"), (t + timedelta(days=4)).strftime("%Y-%m-%d")
+    for o in db.rows(c, "SELECT * FROM orders WHERE substr(order_date,1,10) BETWEEN ? AND ?", (lo, hi)):
+        sc = _fits(r, o, taken)
+        if sc is not None and (best is None or sc < best[0]):
+            best = (sc, o)
     if best:
         c.execute("UPDATE checkouts SET link_order_id=?, match_status='suggested' WHERE id=?", (best[1]["id"], cid))
         c.commit()
 
 
+def _fits(r, o, taken):
+    """Score of order o as the suggestion for checkout r (lower is better), or None."""
+    if o["id"] in taken or not o["order_date"] or (r["store"] and r["store"].lower() not in o["retailer"].lower() and o["retailer"].lower() not in r["store"].lower()):
+        return None
+    try:
+        dd = abs((datetime.strptime(o["order_date"][:10], "%Y-%m-%d") - datetime.strptime(r["ts"][:10], "%Y-%m-%d")).days)
+    except ValueError:
+        return None
+    if dd > 3:
+        return None
+    score = dd
+    if r["price"] is not None and o["total"]:
+        if abs(o["total"] - r["price"] * r["qty"]) / max(o["total"], 1) > 0.25:
+            return None
+    elif o["total"] is None:
+        score += 1
+    if r["email"] and o["account"] and r["email"].lower() == o["account"].lower():
+        score -= 2
+    return score
+
+
 def link_order(c, oid):
-    for r in c.execute("SELECT id FROM checkouts WHERE deleted_at IS NULL AND match_status IN ('unmatched','suggested') ORDER BY id DESC LIMIT 400").fetchall():
-        link_checkout(c, r["id"])
+    """A new or updated order may be what an open checkout was waiting for. Only this order is compared with the open checkouts
+    that could be it (same order number, or the same store within 3 days) — re-searching every order for every checkout made a big sync crawl."""
+    o = c.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
+    if not o:
+        return
+    taken = {x[0] for x in c.execute("SELECT link_order_id FROM checkouts WHERE link_order_id IS NOT NULL AND match_status='matched'")}
+    if oid in taken:
+        return
+    n = _norm_no(o["order_number"])
+    if n:
+        for r in c.execute("SELECT id, order_number FROM checkouts WHERE deleted_at IS NULL AND match_status IN ('unmatched','suggested') AND order_number!=''").fetchall():
+            if _norm_no(r["order_number"]) == n:
+                c.execute("UPDATE checkouts SET link_order_id=?, match_status='matched' WHERE id=?", (oid, r["id"]))
+                c.commit()
+                return
+    try:
+        d = datetime.strptime((o["order_date"] or "")[:10], "%Y-%m-%d")
+    except ValueError:
+        return
+    lo, hi = (d - timedelta(days=3)).strftime("%Y-%m-%d"), (d + timedelta(days=4)).strftime("%Y-%m-%d")
+    changed = False
+    for r in c.execute("SELECT * FROM checkouts WHERE deleted_at IS NULL AND match_status='unmatched' AND ts>=? AND ts<?", (lo, hi)).fetchall():
+        if _fits(r, o, taken) is not None:
+            c.execute("UPDATE checkouts SET link_order_id=?, match_status='suggested' WHERE id=?", (oid, r["id"]))
+            changed = True
+    if changed:
+        c.commit()
 
 
 def match_action(c, cid, action, order_id=None):
@@ -409,7 +440,7 @@ def classify(emb):
     if REVIEW.search(title) or REVIEW.search(desc[:200]):
         return "review"
     has_fields = any(n in names for n in ("product", "item", "site", "store", "price", "profile", "order"))
-    if NEWSLETTER.search(head) and not has_fields:
+    if (NEWSLETTER.search(title) and not SUCCESS_WORDS.search(title)) or (NEWSLETTER.search(head) and not has_fields):
         return "ignore"
     if SUCCESS_WORDS.search(head) or has_fields:
         return "success"

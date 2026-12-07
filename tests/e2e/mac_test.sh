@@ -30,12 +30,26 @@ echo "== second launch brings the open copy forward"
 "$APP/Contents/MacOS/DementedToolbox" >/dev/null 2>&1 & sleep 8
 n=$(pgrep -f "Demented Toolbox.app/Contents/MacOS/DementedToolbox" | wc -l | tr -d ' '); echo "copies running: $n"
 [ "$n" = "1" ] || { dump; echo "a second copy stayed open"; exit 1; }
-echo "== in-app update"
-curl -s -m 20 -X POST -H "Content-Type: application/json" -d "{\"path\": \"$(cd "$(dirname "$DMG")"; pwd)/$(basename "$DMG")\"}" http://127.0.0.1:8765/api/update/e2e_install; echo
-for i in 1 2 3; do sleep 5; screencapture -x "$OUT/2-during-$i.png"; done
-if ! wait_ui "relaunch after update" "$FIRST" 150; then screencapture -x "$OUT/3-after.png"; dump; echo "after the update the app did not come back"; exit 1; fi
-sleep 20; d=$(diag); screencapture -x "$OUT/3-after.png"; dump
-[ "$(echo "$d" | field pid)" = "$PID" ] || { echo "the relaunched app did not stay up: $d"; exit 1; }
-echo "$d" | python3 -c "import json,sys; d=json.load(sys.stdin)['data']; sys.exit(0 if d.get('mail_accounts',0)>=1 and d.get('orders',0)>=1 else 1)" || { echo "data lost: $d"; exit 1; }
-[ -d "$APP.old" ] && { echo "old bundle left behind"; exit 1; }
+UPDATES="${UPDATES:-1}"; RESTARTS="${RESTARTS:-0}"
+[ "$UPDATES" -gt 1 ] && touch "$DATA/e2e-allow"
+for n in $(seq 1 "$UPDATES"); do
+  echo "== in-app update $n of $UPDATES"
+  PREV=$PID
+  curl -s -m 20 -X POST -H "Content-Type: application/json" -d "{\"path\": \"$(cd "$(dirname "$DMG")"; pwd)/$(basename "$DMG")\"}" http://127.0.0.1:8765/api/update/e2e_install; echo
+  for i in 1 2 3; do sleep 5; screencapture -x "$OUT/2-during-$n-$i.png"; done
+  if ! wait_ui "relaunch after update $n" "$PREV" 150; then screencapture -x "$OUT/3-after-$n.png"; dump; echo "after update $n the app did not come back"; exit 1; fi
+  sleep 15; d=$(diag); screencapture -x "$OUT/3-after-$n.png"
+  [ "$(echo "$d" | field pid)" = "$PID" ] || { dump; echo "the relaunched app did not stay up: $d"; exit 1; }
+  echo "$d" | python3 -c "import json,sys; d=json.load(sys.stdin)['data']; sys.exit(0 if d.get('mail_accounts',0)>=1 and d.get('orders',0)>=1 else 1)" || { echo "data lost after update $n: $d"; exit 1; }
+  [ -d "$APP.old" ] && { echo "old bundle left behind after update $n"; exit 1; }
+  n2=$(pgrep -f "Demented Toolbox.app/Contents/MacOS/DementedToolbox" | wc -l | tr -d ' '); [ "$n2" = "1" ] || { dump; echo "$n2 copies running after update $n"; exit 1; }
+done
+for n in $(seq 1 "$RESTARTS"); do
+  echo "== quit and reopen $n of $RESTARTS"
+  PREV=$PID; osascript -e 'quit app "Demented Toolbox"' 2>/dev/null || kill "$PID"; sleep 4; kill -0 "$PREV" 2>/dev/null && kill "$PREV"; sleep 2
+  open -n "$APP"
+  if ! wait_ui "reopen $n" "$PREV" 120; then dump; echo "reopen $n failed"; exit 1; fi
+  d=$(diag); echo "$d" | python3 -c "import json,sys; d=json.load(sys.stdin)['data']; sys.exit(0 if d.get('mail_accounts',0)>=1 and d.get('orders',0)>=1 else 1)" || { echo "data lost after reopen $n: $d"; exit 1; }
+done
+rm -f "$DATA/e2e-allow"; dump >/dev/null
 echo "MAC TEST PASSED"

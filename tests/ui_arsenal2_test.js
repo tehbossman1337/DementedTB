@@ -1,5 +1,5 @@
 // Arsenal batch 3: hit rate, needs attention, bulk edit, rename unsupported bot. Usage: node ui_arsenal2_test.js <appUrl> <licenseKey> <shotsDir>
-const { chromium } = require('playwright');
+const chromium = require('playwright')[process.env.PW_BROWSER || 'chromium'];  // PW_BROWSER=webkit: the engine the Mac app uses
 const [, , APP, KEY, OUT] = process.argv; let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.log('FAIL:', m); } };
 (async () => {
   const b = await chromium.launch(); const p = await (await b.newContext({ viewport: { width: 1500, height: 940 } })).newPage(); const errs = [];

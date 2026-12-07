@@ -1121,8 +1121,11 @@ def _(c, q):
 @post("/api/update/e2e_install")
 def _(c, b):
     """Only for the automated update test on the build machine (DT_E2E=1): install a given Setup file as if it had been downloaded."""
-    if os.environ.get("DT_E2E") != "1":
+    # the relaunched copy is opened by macOS without our environment, so repeated update tests mark the data folder instead
+    if os.environ.get("DT_E2E") != "1" and not os.path.exists(os.path.join(config.DATA_DIR, "e2e-allow")):
         return {"error": "not found"}
+    if not str(b.get("path") or "").endswith((".dmg", ".exe")):
+        return {"error": "not an installer"}
     updater.STATE.update(phase="ready", path=str(b.get("path") or ""))
     return updater.install()
 

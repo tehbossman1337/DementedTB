@@ -1,5 +1,5 @@
 // Drives the real UI with Playwright: lock screen -> activate -> every page. Usage: node ui_test.js <appUrl> <licenseKey> <shotsDir>
-const { chromium } = require('playwright');
+const chromium = require('playwright')[process.env.PW_BROWSER || 'chromium'];  // PW_BROWSER=webkit: the engine the Mac app uses
 const [, , APP, KEY, OUT] = process.argv;
 let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.log('FAIL:', m); } };
 (async () => {

@@ -115,7 +115,10 @@ jobs:
       - name: Make the .dmg
         run: |
           mkdir -p dmg && ditto "dist/Demented Toolbox.app" "dmg/Demented Toolbox.app" && ln -s /Applications dmg/Applications
-          hdiutil create -volname "Demented Toolbox" -srcfolder dmg -ov -format UDZO "DementedToolbox-mac-${{ matrix.arch }}.dmg"
+          for i in 1 2 3 4 5; do  # hdiutil sometimes says "Resource busy" on GitHub's Macs; it works on a retry
+            hdiutil create -volname "Demented Toolbox" -srcfolder dmg -ov -format UDZO "DementedToolbox-mac-${{ matrix.arch }}.dmg" && break
+            sleep 10; [ $i = 5 ] && exit 1
+          done
       - name: Install, open and update test
         run: ./tests/e2e/mac_test.sh "DementedToolbox-mac-${{ matrix.arch }}.dmg" e2e_out_mac
       - if: always()

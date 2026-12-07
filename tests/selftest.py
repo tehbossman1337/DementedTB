@@ -721,5 +721,53 @@ _nt.post_webhook = _orig
 _old = _RS._msg("Target <orders@oe1.target.com>", "Your order has been delivered #902003976659999", _RS._html("x", ["Your order has been delivered", "Order #902003976659999"]), 1700000000)
 check("old emails read after a restart are marked caught up", _ml2._caught_up(_old) > 7 * 86400)
 
+# batch 3: Arsenal formats, hit rate, needs attention, logs, bulk edit, suggestions, presence
+from dt import arsenal as _ar, presence as _pz
+_c12 = _d3.connect()
+def _emb(title, fields=None, desc="", author="Valor", mid=None):
+    global _n12
+    _n12 = globals().get("_n12", 0) + 1
+    return {"id": mid or f"b3-{_n12}", "timestamp": "2026-12-01T15:00:00+00:00", "author": {"username": author},
+            "embeds": [{"title": title, "description": desc, "fields": [{"name": k, "value": v} for k, v in (fields or {}).items()]}]}
+_h0 = _ar.hit_rate(_c12)
+check("Valor decline counts as a failed checkout", _ar.ingest_message(_c12, _emb("Payment Declined", {"Product": "Ascended Heroes ETB", "Site": "Target"}), "b3") == 0
+      and _ar.hit_rate(_c12)["failed"] == _h0["failed"] + 1)
+check("Refract 'Checkout Failed' is a decline", _ar.classify({"title": "Checkout Failed", "fields": [{"name": "Product", "value": "X"}]}) == "failed")
+check("newsletter posts are ignored", _ar.ingest_message(_c12, _emb("Polar Newsletter", desc="Weekly recap and release notes v2.4"), "b3") == 0
+      and not _c12.execute("SELECT 1 FROM arsenal_logs WHERE title LIKE '%Newsletter%'").fetchone())
+check("Stellar cart posts are skipped", _ar.classify({"title": "Item Carted!", "fields": [{"name": "Product", "value": "X"}]}) == "cart"
+      and _ar.ingest_message(_c12, _emb("Added to Cart", {"Product": "Surging Sparks Booster Box", "Site": "Walmart"}, author="Stellar"), "b3") == 0)
+_ar.ingest_message(_c12, _emb("Successful Checkout", {"Product": "Destined Rivals &amp;amp; Friends Bundle", "Site": "Walmart", "Price": "$54.99", "Order #": "W12345678"}, author="Refract"), "b3")
+_rc = _c12.execute("SELECT * FROM checkouts WHERE order_number='W12345678'").fetchone()
+check("HTML entities are decoded", _rc and _rc["product"] == "Destined Rivals & Friends Bundle", _rc and _rc["product"])
+_ar.ingest_message(_c12, _emb("Order Canceled!", {"Product": "Destined Rivals & Friends Bundle", "Order #": "W12345678"}, author="Refract"), "b3")
+check("'Order Canceled!' marks the checkout cancelled", _c12.execute("SELECT status FROM checkouts WHERE order_number='W12345678'").fetchone()[0] == "cancelled")
+_ar.ingest_message(_c12, _emb("Order held for review", {"Product": "Journey Together ETB", "Site": "Target", "Price": "$49.99"}, author="Polar"), "b3")
+_rv = _c12.execute("SELECT * FROM checkouts WHERE product='Journey Together ETB'").fetchone()
+check("held-for-review posts are kept as Held for review", _rv and _rv["status"] == "review")
+_ar.ingest_message(_c12, _emb("Task 14 finished", desc="Proxy 23.44.12.9:8080:user:pass used for jane@x.com order 1129384756 https://x.y/z <@1234567>", author="Nebula"), "b3")
+_lg = _c12.execute("SELECT * FROM arsenal_logs WHERE webhook_name='Nebula'").fetchone()
+check("unsupported bot post is logged with private details removed", _lg and not any(s in _lg["body"] for s in ("23.44.12.9", "jane@x.com", "1129384756", "https://", "1234567")), _lg and _lg["body"])
+_at = _ar.attention(_c12)
+check("Needs attention lists review, unsupported bots", any(r["id"] == _rv["id"] for r in _at["review"]) and any(u["webhook_name"] == "Nebula" for u in _at["unsupported"]) and _ar.attention_count(_c12) >= 2)
+_ar.name_unsupported(_c12, "Nebula", "Valor")
+check("unsupported bot can be merged into an existing bot", _c12.execute("SELECT bot FROM name_maps WHERE webhook_name='Nebula'").fetchone()[0] == "Valor")
+_ar.ingest_message(_c12, _emb("Successful Checkout", {"Product": "Journey Together ETB", "Site": "Target", "Price": "$49.99"}, author="Polar"), "b3")
+_ar.ingest_message(_c12, _emb("Successful Checkout", {"Product": "Journey Together ETB", "Site": "Target"}, author="Polar"), "b3")
+_sg = [s for s in _ar.price_suggestions(_c12) if s["product"] == "Journey Together ETB"]
+check("price suggestion from what you paid before", _sg and _sg[0]["price"] == 49.99, _sg)
+_rid, _np = _ar.accept_suggestion(_c12, _sg[0])
+check("accepting a suggestion makes a rule and prices the checkout", _np >= 1 and _c12.execute("SELECT 1 FROM price_rules WHERE id=?", (_rid,)).fetchone())
+_ids = [r[0] for r in _c12.execute("SELECT id FROM checkouts WHERE product='Journey Together ETB'")]
+_ar.bulk_edit(_c12, _ids, {"proxy_list": "Resi B", "status": "success"})
+check("bulk edit checkouts", all(r[0] == "Resi B" and r[1] == "success" for r in _c12.execute("SELECT proxy_list, status FROM checkouts WHERE product='Journey Together ETB'")))
+_c12.execute("INSERT INTO orders(retailer,order_number,status,created_at,updated_at) VALUES('Target','B3CX1','cancelled','x','x')")
+_oid = _c12.execute("SELECT id FROM orders WHERE order_number='B3CX1'").fetchone()[0]
+_c12.execute("UPDATE checkouts SET link_order_id=?, match_status='matched' WHERE id=?", (_oid, _ids[0])); _c12.commit()
+check("checkout linked to a cancelled order shows as cancelled", next(r for r in _ar.list_checkouts(_c12) if r["id"] == _ids[0])["status"] == "cancelled")
+_p = _ar.export_logs(_c12)
+check("logs export has no private details", os.path.exists(_p) and "23.44.12.9" not in open(_p, encoding="utf-8").read())
+check("Discord status line shows checkouts and hit rate", _pz.line({"success": 12, "failed": 4, "rate": 0.75}) == "12 checkouts · 75% hit rate" and _pz.settings(_c12)["arsenal"] is False)
+
 print(f"{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

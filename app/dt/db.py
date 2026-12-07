@@ -7,6 +7,10 @@ from datetime import datetime
 from . import config
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS checkout_fails(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, bot TEXT DEFAULT '', store TEXT DEFAULT '', product TEXT DEFAULT '',
+  reason TEXT DEFAULT '', message_id TEXT UNIQUE, webhook_name TEXT DEFAULT '', created_at TEXT);
+CREATE TABLE IF NOT EXISTS arsenal_logs(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, webhook_name TEXT DEFAULT '', channel_id TEXT DEFAULT '', message_id TEXT UNIQUE,
+  title TEXT DEFAULT '', body TEXT DEFAULT '', dismissed INTEGER DEFAULT 0, created_at TEXT);
 CREATE TABLE IF NOT EXISTS raffles(id INTEGER PRIMARY KEY AUTOINCREMENT, retailer TEXT, account TEXT DEFAULT '', product TEXT DEFAULT '', deadline TEXT DEFAULT '',
   message_id TEXT UNIQUE, subject TEXT DEFAULT '', link TEXT DEFAULT '', order_id INTEGER, won_at TEXT, dismissed INTEGER DEFAULT 0, created_at TEXT);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
@@ -116,7 +120,7 @@ def connect(path=None):
             if path not in _INIT:
                 c.execute("PRAGMA journal_mode=WAL")
                 c.executescript(SCHEMA)
-                for tbl, col in (("inv_receipts", "order_id INTEGER"), ("inv_receipts", "source TEXT DEFAULT 'manual'"), ("inv_order_links", "lines TEXT DEFAULT ''"), ("attention", "body TEXT DEFAULT ''"), ("orders", "subtotal REAL"), ("orders", "ship_to TEXT DEFAULT ''"), ("orders", "moving_at TEXT DEFAULT ''"), ("orders", "last_scan TEXT DEFAULT ''"), ("orders", "track_checked TEXT DEFAULT ''"), ("orders", "manual_fields TEXT DEFAULT ''"), ("webhooks", "show_address INTEGER DEFAULT 0"), ("orders", "tax REAL"), ("orders", "shipping REAL"), ("attention", "date_hdr TEXT DEFAULT ''")):
+                for tbl, col in (("inv_receipts", "order_id INTEGER"), ("inv_receipts", "source TEXT DEFAULT 'manual'"), ("inv_order_links", "lines TEXT DEFAULT ''"), ("attention", "body TEXT DEFAULT ''"), ("orders", "subtotal REAL"), ("checkouts", "link TEXT DEFAULT ''"), ("checkouts", "note TEXT DEFAULT ''"), ("orders", "ship_to TEXT DEFAULT ''"), ("orders", "moving_at TEXT DEFAULT ''"), ("orders", "last_scan TEXT DEFAULT ''"), ("orders", "track_checked TEXT DEFAULT ''"), ("orders", "manual_fields TEXT DEFAULT ''"), ("webhooks", "show_address INTEGER DEFAULT 0"), ("orders", "tax REAL"), ("orders", "shipping REAL"), ("attention", "date_hdr TEXT DEFAULT ''")):
                     try:
                         c.execute(f"ALTER TABLE {tbl} ADD COLUMN {col}")
                     except sqlite3.OperationalError:
@@ -167,7 +171,7 @@ def wipe_tables(c, tables):
 
 
 TRACKER_TABLES = ["orders", "order_items", "order_events", "processed", "attention", "notifications"]
-ARSENAL_TABLES = ["checkouts", "deleted_checkout_keys", "bots", "proxy_lists", "name_maps", "price_rules", "servers", "channels"]
+ARSENAL_TABLES = ["checkouts", "checkout_fails", "arsenal_logs", "deleted_checkout_keys", "bots", "proxy_lists", "name_maps", "price_rules", "servers", "channels"]
 
 
 # ---------------------------------------------------------------- safety net: snapshots + automatic restore of an emptied database

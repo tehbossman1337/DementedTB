@@ -104,12 +104,12 @@ const readText = f => new Promise((res, rej) => { const r = new FileReader(); r.
 const S = { route: 'tracking', info: null, page: null, shell: null, tok: 0 };
 const NAV = [
   { id: 'tracker', label: 'Order Tracker', icon: 'truck', items: [['tracking', 'Tracking', 'box'], ['raffles', 'Raffles', 'ticket'], ['stick', 'Stick rates', 'chart'], ['inbox', 'Inbox', 'inbox'], ['email', 'Email accounts', 'mail'], ['webhooks', 'Discord webhooks', 'discord']] },
-  { id: 'arsenal', label: 'Arsenal', icon: 'target', items: [['checkouts', 'Checkouts', 'doc'], ['servers', 'Servers & channels', 'discord'], ['bots', 'Bots & proxies', 'layers'], ['rules', 'Price rules', 'doc']] },
+  { id: 'arsenal', label: 'Arsenal', icon: 'target', items: [['checkouts', 'Checkouts', 'doc'], ['ars_attention', 'Needs attention', 'bell'], ['servers', 'Servers & channels', 'discord'], ['bots', 'Bots & proxies', 'layers'], ['rules', 'Price rules', 'tag']] },
   { id: 'inv', label: 'Inventory', icon: 'archive', items: [['inv_dash', 'Dashboard', 'chart'], ['inv_items', 'Items', 'box'], ['inv_sales', 'Sales', 'tag'], ['inv_receipts', 'Receipts', 'receipt'], ['inv_scan', 'Scan station', 'scan'], ['inv_tax', 'Tax summary', 'doc'], ['inv_settings', 'Fees & settings', 'gear']] },
   { id: 'vault', label: 'Profiles & Accounts', icon: 'user', items: [['profiles', 'Profiles', 'card'], ['siteaccts', 'Accounts', 'key']] },
 ];
 const TITLES = { tracking: ['Order Tracker', 'Tracking'], raffles: ['Order Tracker', 'Raffles'], attention: ['Order Tracker', 'Needs attention'], stick: ['Order Tracker', 'Stick rates'], inbox: ['Order Tracker', 'Inbox'], email: ['Order Tracker', 'Email accounts'], webhooks: ['Order Tracker', 'Discord webhooks'],
-  checkouts: ['Arsenal', 'Checkouts'], servers: ['Arsenal', 'Servers & channels'], bots: ['Arsenal', 'Bots & proxies'], rules: ['Arsenal', 'Price rules'], profiles: ['Profiles & Accounts', 'Profiles'], siteaccts: ['Profiles & Accounts', 'Accounts'], inv_dash: ['Inventory', 'Dashboard'], inv_items: ['Inventory', 'Items'], inv_sales: ['Inventory', 'Sales'], inv_receipts: ['Inventory', 'Receipts'], inv_scan: ['Inventory', 'Scan station'], inv_tax: ['Inventory', 'Tax summary'], inv_settings: ['Inventory', 'Fees & settings'], settings: ['Demented Toolbox', 'Settings'] };
+  checkouts: ['Arsenal', 'Checkouts'], ars_attention: ['Arsenal', 'Needs attention'], servers: ['Arsenal', 'Servers & channels'], bots: ['Arsenal', 'Bots & proxies'], rules: ['Arsenal', 'Price rules'], profiles: ['Profiles & Accounts', 'Profiles'], siteaccts: ['Profiles & Accounts', 'Accounts'], inv_dash: ['Inventory', 'Dashboard'], inv_items: ['Inventory', 'Items'], inv_sales: ['Inventory', 'Sales'], inv_receipts: ['Inventory', 'Receipts'], inv_scan: ['Inventory', 'Scan station'], inv_tax: ['Inventory', 'Tax summary'], inv_settings: ['Inventory', 'Fees & settings'], settings: ['Demented Toolbox', 'Settings'] };
 
 function renderShell() {
   const open = store.get('groups', { tracker: true, arsenal: true, inv: true, vault: true });
@@ -176,6 +176,7 @@ async function pollShell() {
     $('#live-pill').classList.toggle('off', !on); $('#live-dot').className = 'dot ' + (on ? 'g' : '');
     $('#live-text').textContent = lv.total ? `${lv.live} of ${lv.total} inbox${lv.total > 1 ? 'es' : ''} live` : 'No inbox connected';
     const ind = $('#ind-email'); if (ind) ind.innerHTML = lv.total ? `<span class="dot ${on ? 'g' : 'r'}"></span>` : '';
+    const iaa = $('#ind-ars_attention'); if (iaa) iaa.innerHTML = s.ars_attention ? `<span class="badge">${s.ars_attention}</span>` : '';
     const ia = $('#ind-attention'); if (ia) ia.innerHTML = s.attention ? `<span class="badge">${s.attention}</span>` : '';
     const bn = $('#bell-n'); bn.textContent = s.unread; bn.classList.toggle('hidden', !s.unread);
     const L = s.license; $('#who-name').textContent = L.user || 'Member'; $('#who-plan').textContent = L.open ? 'Open build' : ({ member: 'Member', pro: 'Pro', trial: 'Trial', dev: 'Developer' }[L.plan] || L.plan) + ' license';

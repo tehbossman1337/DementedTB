@@ -90,7 +90,7 @@ def _(c, q):
     n = notify.list_notifications(c, 1)["unread"]
     return {"live": mail.live_summary(c), "unread": n, "attention": c.execute("SELECT COUNT(*) FROM attention WHERE resolved=0").fetchone()[0],
             "license": lic.status(c), "discord": {"running": discord.STATE["running"], "error": discord.STATE["error"]},
-            "sync": {"running": mail.SYNC["running"]}, "update": updater.STATE["phase"]}
+            "sync": {"running": mail.SYNC["running"]}, "update": updater.STATE["phase"], "ars_attention": arsenal.attention_count(c)}
 
 
 # ---------------------------------------------------------------- tracking
@@ -467,6 +467,44 @@ def _(c, b):
 
 
 # ---------------------------------------------------------------- arsenal
+@get("/api/arsenal/attention")
+def _(c, q):
+    return arsenal.attention(c)
+
+
+@post("/api/arsenal/checkouts/bulk")
+def _(c, b):
+    return {"ok": True, "changed": arsenal.bulk_edit(c, [int(i) for i in b.get("ids") or []], b.get("fields") or {})}
+
+
+@post("/api/arsenal/suggestions/accept")
+def _(c, b):
+    rid, n = arsenal.accept_suggestion(c, b)
+    return {"ok": True, "rule": rid, "priced": n}
+
+
+@get("/api/arsenal/logs")
+def _(c, q):
+    return {"logs": arsenal.logs(c)}
+
+
+@post("/api/arsenal/logs/export")
+def _(c, b):
+    return {"ok": True, "path": arsenal.export_logs(c)}
+
+
+@post("/api/arsenal/logs/name")
+def _(c, b):
+    arsenal.name_unsupported(c, b.get("webhook") or "", b.get("bot"))
+    return {"ok": True}
+
+
+@post("/api/arsenal/logs/dismiss")
+def _(c, b):
+    arsenal.dismiss_logs(c, b.get("webhook") or "")
+    return {"ok": True}
+
+
 @get("/api/arsenal/checkouts")
 def _(c, q):
     f = {k: v[0] for k, v in q.items()}
@@ -476,9 +514,10 @@ def _(c, q):
     rows = sorted(rows + extra, key=lambda r: r["ts"] or "", reverse=True)
     ls = arsenal.lists(c, archived=True)
     return {"items": rows, "stats": arsenal.stats(rows), "from_orders": len(extra), "show_orders": (f.get("orders") or "1") != "0",
-            "retailers": sorted({r["retailer"] for r in allrows if r["retailer"]} | {r["retailer"] for r in extra}),
-            "bots": sorted({r["bot"] for r in allrows if r["bot"]} | {b["name"] for b in ls["bots"]}),
-            "proxies": sorted({r["proxy_list"] for r in allrows if r["proxy_list"]} | {p["name"] for p in ls["proxy_lists"]}),
+            "retailers": sorted({r["retailer"] for r in allrows if r["retailer"]} | {r["retailer"] for r in extra}, key=str.lower),
+            "bots": sorted({r["bot"] for r in allrows if r["bot"]} | {b["name"] for b in ls["bots"]}, key=str.lower),
+            "proxies": sorted({r["proxy_list"] for r in allrows if r["proxy_list"]} | {p["name"] for p in ls["proxy_lists"]}, key=str.lower),
+            "hit": arsenal.hit_rate(c), "attention": arsenal.attention_count(c),
             "orders": [{"id": o["id"], "label": f"{o['retailer']} · {o['order_number']}", "retailer": o["retailer"]} for o in db.rows(c, "SELECT id,retailer,order_number FROM orders ORDER BY id DESC LIMIT 300")],
             "has_discord": bool(db.get(c, "discord_bot_token")), "watching": c.execute("SELECT COUNT(*) FROM channels WHERE watched=1").fetchone()[0]}
 

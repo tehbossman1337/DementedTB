@@ -1,12 +1,23 @@
 """Arsenal: checkouts scraped from your bots' success posts (or added by hand), matched to the orders the retailer confirms."""
 import csv
 import io
+import html
 import re
 from datetime import datetime, timedelta
 
-from . import db, notify
+import os
+
+from . import config, db, notify
 
 MATCH_STATES = ("unmatched", "matched", "suggested", "rejected")
+# What a bot post is, beyond plain success (Valor, Refract, Polar, Stellar and friends word these differently)
+DECLINE = re.compile(r"declin|payment (failed|error|rejected)|card (was )?(declined|rejected)|checkout (failed|error)|failed (to )?check ?out|order failed|"
+                     r"payment unsuccessful|insufficient funds|do not honou?r|cvv (mismatch|failed)|3ds (failed|challenge failed)", re.I)
+CANCELLED = re.compile(r"\border (was |has been )?cancell?ed\b|\bcancell?ed order\b|^cancell?ed!?$", re.I)
+REVIEW = re.compile(r"held for review|under review|pending review|on hold|manual review|being reviewed|order (is )?pending verification", re.I)
+CART = re.compile(r"added to cart|carted|cart (success|reserved|secured|hold)|in cart|cart(ed)? item|reserved in cart|atc success", re.I)
+NEWSLETTER = re.compile(r"newsletter|changelog|update (v|version)\s*\d|release notes|announcement|giveaway|maintenance|downtime|restock (alert|monitor)|"
+                        r"monitor|now live|in stock|price drop|subscribe|webinar|weekly (recap|digest)", re.I)
 SUCCESS_WORDS = re.compile(r"success|checked out|checkout complete|order placed|purchase|copped|you got", re.I)
 FAIL_WORDS = re.compile(r"declin|fail|error|out of stock|cart|queue|oos|blocked|retry", re.I)
 
@@ -225,6 +236,8 @@ def list_checkouts(c, deleted=False):
         o = ords.get(r["link_order_id"]) if r["link_order_id"] else None
         r["order"] = o
         r["retailer"] = o["retailer"] if o else r["store"]
+        if o and o["status"] in ("cancelled", "refunded") and r["match_status"] == "matched":
+            r["status"] = "cancelled"  # the store cancelled the order this checkout became
     return rows
 
 
@@ -335,7 +348,8 @@ FIELD_KEYS = {"product": ("product", "item", "product name", "name"), "store": (
 
 
 def _clean_val(v):
-    v = re.sub(r"\|\||[*_`~]", "", str(v or ""))
+    v = html.unescape(html.unescape(str(v or "")))  # some bots double-encode: &amp;amp; -> &
+    v = re.sub(r"\|\||[*_`~]", "", v)
     v = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", v)
     return v.strip()
 
@@ -375,9 +389,77 @@ def parse_embed(emb):
         out["store"] = _store_from_url(emb.get("url") or "")
     img = (emb.get("thumbnail") or {}).get("url") or (emb.get("image") or {}).get("url") or ""
     out["image_url"] = img
+    out["link"] = emb.get("url") or ""
     out["footer"] = _clean_val((emb.get("footer") or {}).get("text"))
     out["author"] = _clean_val((emb.get("author") or {}).get("name"))
     return out
+
+
+def classify(emb):
+    """success | failed | cancelled | review | cart | ignore | None (not something we recognise)."""
+    title, desc = _clean_val(emb.get("title")), _clean_val(emb.get("description"))
+    head = f"{title} {desc[:300]}"
+    names = " ".join(_clean_val(f.get("name")).lower() for f in emb.get("fields") or [])
+    if CART.search(title) or (CART.search(head) and not SUCCESS_WORDS.search(title)):
+        return "cart"  # Stellar and others post a cart hold before the real checkout
+    if CANCELLED.search(title) or CANCELLED.search(desc[:200]):
+        return "cancelled"
+    if DECLINE.search(title) or (DECLINE.search(desc[:200]) and not SUCCESS_WORDS.search(title)):
+        return "failed"
+    if REVIEW.search(title) or REVIEW.search(desc[:200]):
+        return "review"
+    has_fields = any(n in names for n in ("product", "item", "site", "store", "price", "profile", "order"))
+    if NEWSLETTER.search(head) and not has_fields:
+        return "ignore"
+    if SUCCESS_WORDS.search(head) or has_fields:
+        return "success"
+    return None
+
+
+SCRUB = [(re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+"), "[email]"), (re.compile(r"https?://\S+"), "[link]"),
+         (re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d{2,5})(?::[^\s:]+:[^\s:]+)?\b"), "[proxy]"),
+         (re.compile(r"\b[\w.-]+\.[a-z]{2,}:\d{2,5}(?::[^\s:]+:[^\s:]+)?\b", re.I), "[proxy]"),
+         (re.compile(r"\b(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{5,}\b", re.I), "[number]"), (re.compile(r"<[@#!&]?\d+>"), "[mention]")]
+
+
+def scrub(text):
+    """Strip what's private (emails, proxies, links, order numbers) from a post before it is kept in the logs."""
+    t = str(text or "")
+    for rx, rep in SCRUB:
+        t = rx.sub(rep, t)
+    return t
+
+
+def _log_unsupported(c, m, emb, mkey, webhook, channel_id):
+    body = "\n".join([_clean_val(emb.get("description"))] + [f"{_clean_val(f.get('name'))}: {_clean_val(f.get('value'))}" for f in emb.get("fields") or []]
+                     + [f"footer: {_clean_val((emb.get('footer') or {}).get('text'))}"])
+    c.execute("INSERT OR IGNORE INTO arsenal_logs(ts,webhook_name,channel_id,message_id,title,body,created_at) VALUES(?,?,?,?,?,?,?)",
+              ((m.get("timestamp") or "")[:19].replace("T", " "), webhook[:60], channel_id, mkey, scrub(_clean_val(emb.get("title")))[:200], scrub(body)[:2000], db.now()))
+
+
+def _cancel_from_post(c, p, bot):
+    """'Order Canceled!' from a bot: mark the checkout it belongs to (same order number, else the latest same product + bot)."""
+    no = re.sub(r"[^A-Za-z0-9\-# ]", "", p.get("order_number", ""))
+    r = None
+    if no:
+        r = c.execute("SELECT id FROM checkouts WHERE order_number=? AND deleted_at IS NULL ORDER BY id DESC", (no,)).fetchone()
+    if not r and p.get("product"):
+        r = c.execute("SELECT id FROM checkouts WHERE lower(product)=lower(?) AND bot=? AND status IN ('success','review') AND deleted_at IS NULL ORDER BY id DESC",
+                      (p["product"], bot)).fetchone()
+    if r:
+        c.execute("UPDATE checkouts SET status='cancelled' WHERE id=?", (r[0],))
+        c.commit()
+        return True
+    return False
+
+
+def _loose(emb):
+    """Fields from a decline / cancel / review post (which parse_embed refuses because of its title)."""
+    fake = dict(emb, title="")
+    p = parse_embed(fake)
+    if p and p.get("product") == "":
+        return None
+    return p or {"product": _clean_val(emb.get("description")).split("\n")[0][:200] or "Unknown product", "store": "", "author": "", "footer": "", "image_url": "", "link": ""}
 
 
 def ingest_message(c, m, channel_id):
@@ -385,14 +467,35 @@ def ingest_message(c, m, channel_id):
     mkey = f"discord:{channel_id}:{m['id']}"
     if c.execute("SELECT 1 FROM checkouts WHERE message_id=?", (mkey,)).fetchone() or c.execute("SELECT 1 FROM deleted_checkout_keys WHERE message_id=?", (mkey,)).fetchone():
         return 0
+    if c.execute("SELECT 1 FROM checkout_fails WHERE message_id=?", (mkey,)).fetchone():
+        return 0
     added = 0
     for i, emb in enumerate(m.get("embeds") or []):
-        p = parse_embed(emb)
-        if not p:
+        kind = classify(emb)
+        if kind in ("cart", "ignore"):
             continue
-        webhook = _clean_val((m.get("author") or {}).get("username")) or p["author"] or p["footer"].split("|")[0].split("•")[0].strip()
+        hook = _clean_val((m.get("author") or {}).get("username")) or _clean_val((emb.get("author") or {}).get("name")) or _clean_val((emb.get("footer") or {}).get("text")).split("|")[0].split("•")[0].strip()
+        if kind is None:
+            _log_unsupported(c, m, emb, mkey if i == 0 else f"{mkey}:{i}", hook, channel_id)
+            c.commit()
+            continue
+        p = parse_embed(emb) if kind == "success" else _loose(emb)
+        if not p:
+            if kind == "success":
+                _log_unsupported(c, m, emb, mkey if i == 0 else f"{mkey}:{i}", hook, channel_id)
+                c.commit()
+            continue
+        webhook = hook or p["author"] or p["footer"].split("|")[0].split("•")[0].strip()
         nm = c.execute("SELECT * FROM name_maps WHERE lower(webhook_name)=lower(?)", (webhook,)).fetchone()
         bot = (nm["bot"] if nm and nm["bot"] else webhook)[:60]
+        ts0 = (m.get("timestamp") or "")[:19].replace("T", " ") or db.now().replace("T", " ")
+        if kind == "failed":
+            c.execute("INSERT OR IGNORE INTO checkout_fails(ts,bot,store,product,reason,message_id,webhook_name,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                      (ts0, bot, p.get("store", "")[:60], p.get("product", "")[:200], _clean_val(emb.get("title"))[:120], mkey if i == 0 else f"{mkey}:{i}", webhook[:60], db.now()))
+            c.commit()
+            continue
+        if kind == "cancelled" and _cancel_from_post(c, p, bot):
+            continue
         pl = (nm["proxy_list"] if nm and nm["proxy_list"] else p.get("proxy_list", ""))[:60]
         try:
             price = _num(re.sub(r"[^0-9.,]", "", p.get("price", "")) or None, blank=None)
@@ -411,17 +514,22 @@ def ingest_message(c, m, channel_id):
         try:
             c.execute("INSERT INTO checkouts(ts,product,store,size,qty,price,price_source,bot,profile,proxy_list,status,order_number,email,image,source,message_id,webhook_name,channel_id,created_at) "
                       "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                      (ts, p["product"][:200], p.get("store", "")[:60], p.get("size", "")[:40], qty, price, src, bot, p.get("profile", "")[:60], pl, "success",
+                      (ts, p["product"][:200], p.get("store", "")[:60], p.get("size", "")[:40], qty, price, src, bot, p.get("profile", "")[:60], pl, kind,
                        re.sub(r"[^A-Za-z0-9\-# ]", "", p.get("order_number", ""))[:60], p.get("email", "")[:120], p.get("image_url", ""), "discord",
                        mkey if i == 0 else f"{mkey}:{i}", webhook, channel_id, db.now()))
         except Exception:
             continue
         cid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+        if p.get("link"):
+            c.execute("UPDATE checkouts SET link=? WHERE id=?", (p["link"][:400], cid))
         ensure_named(c, "bots", bot)
         if pl:
             ensure_named(c, "proxy_lists", pl)
         c.commit()
         link_checkout(c, cid)
+        if kind != "success":
+            added += 1
+            continue
         notify.notify(c, "checkout", f"Checkout: {p['product'][:80]}", f"{p.get('store', '')} · {bot}", link="checkouts", dedupe=f"co:{cid}",
                       fields={"Store": p.get("store"), "Bot": bot, "Price": f"${price:.2f}" if price is not None else "", "Size": p.get("size")})
         added += 1
@@ -506,3 +614,145 @@ def export_csv(c):
     for r in list_checkouts(c):
         w.writerow([r[k] for k in cols])
     return out.getvalue()
+
+
+# ------------------------------------------------------------------ hit rate, needs attention, bulk edit, price suggestions, logs
+def hit_rate(c, since=None):
+    """Successful checkouts vs declines the bots reported. None until there is at least one of either."""
+    q, a = ("", ()) if not since else (" AND ts>=?", (since,))
+    ok = c.execute("SELECT COUNT(*) FROM checkouts WHERE deleted_at IS NULL AND status IN ('success','review','cancelled')" + q, a).fetchone()[0]
+    bad = c.execute("SELECT COUNT(*) FROM checkout_fails WHERE 1=1" + q, a).fetchone()[0]
+    return {"success": ok, "failed": bad, "rate": round(ok / (ok + bad), 4) if ok + bad else None}
+
+
+def attention(c):
+    """What in Arsenal wants a decision: held-for-review checkouts, suggested order matches, unpriced checkouts, posts from bots we don't read yet."""
+    rows = list_checkouts(c)
+    review = [r for r in rows if r["status"] == "review"]
+    suggested = [r for r in rows if r["match_status"] == "suggested"]
+    unpriced = [r for r in rows if r["price"] is None and r["status"] != "cancelled"]
+    unsupported = db.rows(c, "SELECT webhook_name, COUNT(*) n, MAX(ts) last FROM arsenal_logs WHERE dismissed=0 GROUP BY webhook_name ORDER BY n DESC")
+    return {"review": review, "suggested": suggested, "unpriced": unpriced, "unsupported": unsupported, "suggestions": price_suggestions(c, unpriced),
+            "count": len(review) + len(suggested) + len(unpriced) + len(unsupported)}
+
+
+def attention_count(c):
+    n = c.execute("SELECT COUNT(*) FROM checkouts WHERE deleted_at IS NULL AND (status='review' OR match_status='suggested' OR (price IS NULL AND status!='cancelled'))").fetchone()[0]
+    return n + c.execute("SELECT COUNT(DISTINCT webhook_name) FROM arsenal_logs WHERE dismissed=0").fetchone()[0]
+
+
+def price_suggestions(c, unpriced=None):
+    """A price for each unpriced product, from (1) the linked order, (2) what you paid for the same product elsewhere, (3) the store's page if you allowed it."""
+    unpriced = unpriced if unpriced is not None else [r for r in list_checkouts(c) if r["price"] is None]
+    known = {}
+    for r in db.rows(c, "SELECT lower(product) p, price FROM checkouts WHERE price IS NOT NULL AND deleted_at IS NULL"):
+        known.setdefault(r["p"], []).append(r["price"])
+    out, seen = [], set()
+    for r in unpriced:
+        key = (r["product"].lower(), r["store"])
+        if key in seen:
+            continue
+        price, why = None, ""
+        o = r.get("order")
+        if o and o.get("total"):
+            n = c.execute("SELECT COALESCE(SUM(qty),1) FROM order_items WHERE order_id=?", (o["id"],)).fetchone()[0] or 1
+            price, why = round(o["total"] / max(1, n), 2), f"from order {o['order_number']}"
+        elif known.get(r["product"].lower()):
+            ps = sorted(known[r["product"].lower()])
+            price, why = ps[len(ps) // 2], "what you paid for it before"
+        elif r.get("link") and db.get(c, "arsenal.price_lookup", "0") == "1":
+            try:
+                price, why = lookup_price(r["link"]), "the store's page"
+            except Exception:
+                price = None
+        if price:
+            seen.add(key)
+            same = len([x for x in unpriced if x["product"].lower() == key[0] and x["store"] == key[1]])
+            out.append({"product": r["product"], "store": r["store"], "price": price, "why": why, "count": same})
+    return out
+
+
+def lookup_price(url):
+    """The price on a product page (JSON-LD offers / og:price / itemprop=price). Only used when you turn on 'Look up prices on store websites'."""
+    import urllib.request
+    if not re.match(r"^https://", url or ""):
+        return None
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (DementedToolbox price lookup)", "Accept": "text/html"})
+    body = urllib.request.urlopen(req, timeout=12).read(800_000).decode("utf-8", "replace")
+    for rx in (r'"price"\s*:\s*"?(\d+(?:\.\d{1,2})?)', r'property="(?:og|product):price:amount"\s+content="(\d+(?:\.\d{1,2})?)"',
+               r'content="(\d+(?:\.\d{1,2})?)"\s+property="(?:og|product):price:amount"', r'itemprop="price"\s+content="(\d+(?:\.\d{1,2})?)"'):
+        m = re.search(rx, body)
+        if m and 0 < float(m.group(1)) < 100000:
+            return round(float(m.group(1)), 2)
+    return None
+
+
+def accept_suggestion(c, d):
+    """Turn a suggestion into a price rule and price every matching checkout."""
+    rule = {"match": d["product"], "store": d.get("store") or "", "bot": "", "price": d["price"]}
+    hits = [h["id"] for h in rule_preview(c, rule)["hits"] if h["old"] is None]
+    return save_rule(c, rule, apply_ids=hits)
+
+
+BULK = {"store": 60, "bot": 60, "proxy_list": 60, "profile": 60, "size": 40, "price": None, "status": None, "email": 120}
+
+
+def bulk_edit(c, ids, d):
+    sets, args = [], []
+    for k, lim in BULK.items():
+        if k not in d or d[k] is None:
+            continue
+        v = d[k]
+        if k == "price":
+            v = _num(v, blank=None)
+            sets.append("price_source=?")
+            args.append("manual" if v is not None else "")
+        elif k == "status":
+            if v not in ("success", "review", "cancelled"):
+                raise ValueError("Unknown status")
+        else:
+            v = str(v).strip()[:lim]
+        sets.append(f"{k}=?")
+        args.append(v)
+    if not sets or not ids:
+        raise ValueError("Nothing to change")
+    for cid in ids:
+        c.execute(f"UPDATE checkouts SET {', '.join(sets)}{', bot_manual=1' if 'bot' in d else ''} WHERE id=?", (*args, cid))
+    for k in ("bot", "proxy_list"):
+        if d.get(k):
+            ensure_named(c, "bots" if k == "bot" else "proxy_lists", str(d[k]).strip()[:60])
+    c.commit()
+    return len(ids)
+
+
+def logs(c):
+    return db.rows(c, "SELECT * FROM arsenal_logs WHERE dismissed=0 ORDER BY id DESC LIMIT 500")
+
+
+def export_logs(c):
+    """Unsupported-bot posts, already scrubbed, as a text file you can send so the format gets added."""
+    rows = db.rows(c, "SELECT ts, webhook_name, title, body FROM arsenal_logs ORDER BY id")
+    path = os.path.join(config.DATA_DIR, "exports", f"arsenal-unsupported-{datetime.now():%Y%m%d-%H%M%S}.txt")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("Demented Toolbox - posts from bots Arsenal doesn't read yet. Emails, proxies, links and order numbers were removed.\n\n")
+        for r in rows:
+            f.write(f"--- {r['ts']} · {r['webhook_name']}\n{r['title']}\n{r['body']}\n\n")
+    return path
+
+
+def name_unsupported(c, webhook, bot):
+    """Rename a 'not yet supported' bot line, or merge it into one of your bots: future posts from it count as that bot."""
+    bot = str(bot or "").strip()[:60]
+    if not bot:
+        raise ValueError("Pick a bot name")
+    old = c.execute("SELECT id, proxy_list FROM name_maps WHERE lower(webhook_name)=lower(?)", (webhook,)).fetchone()
+    save_name_map(c, {"webhook_name": webhook, "bot": bot, "proxy_list": old["proxy_list"] if old else ""}, old["id"] if old else None)
+    c.execute("UPDATE checkouts SET bot=? WHERE webhook_name=? AND bot_manual=0", (bot, webhook))
+    c.execute("UPDATE checkout_fails SET bot=? WHERE webhook_name=?", (bot, webhook))
+    c.commit()
+
+
+def dismiss_logs(c, webhook):
+    c.execute("UPDATE arsenal_logs SET dismissed=1 WHERE webhook_name=?", (webhook,))
+    c.commit()

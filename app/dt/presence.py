@@ -14,12 +14,14 @@ START = int(time.time())
 
 
 def settings(c):
-    return {"enabled": db.get(c, "presence_enabled", "0") == "1", "counts": db.get(c, "presence_counts", "0") == "1", "client_id": db.get(c, "presence_client_id")}
+    return {"enabled": db.get(c, "presence_enabled", "0") == "1", "counts": db.get(c, "presence_counts", "0") == "1", "arsenal": db.get(c, "presence_arsenal", "0") == "1", "client_id": db.get(c, "presence_client_id")}
 
 
 def save(c, d):
     if "enabled" in d:
         db.put(c, "presence_enabled", "1" if d["enabled"] else "0")
+    if "arsenal" in d:
+        db.put(c, "presence_arsenal", "1" if d["arsenal"] else "0")
     if "counts" in d:
         db.put(c, "presence_counts", "1" if d["counts"] else "0")
     if "client_id" in d:
@@ -83,6 +85,12 @@ class Pipe:
             pass
 
 
+def line(h):
+    """'42 checkouts · 61% hit rate' for the Discord status (Arsenal option, off by default)."""
+    s = f"{h['success']} checkout{'s' if h['success'] != 1 else ''}"
+    return s + (f" · {round(h['rate'] * 100)}% hit rate" if h["rate"] is not None else "")
+
+
 def loop():
     if os.environ.get("DT_NO_AUTO"):
         return
@@ -93,6 +101,10 @@ def loop():
             try:
                 s = settings(c)
                 n = c.execute("SELECT COUNT(*) FROM orders").fetchone()[0] if s["counts"] else None
+                ars = None
+                if s["arsenal"]:
+                    from . import arsenal
+                    ars = line(arsenal.hit_rate(c))
             finally:
                 c.close()
             if not (s["enabled"] and s["client_id"]):
@@ -105,7 +117,7 @@ def loop():
                     if pipe:
                         pipe.close()
                     pipe, cid = Pipe(s["client_id"]), s["client_id"]
-                pipe.activity("Tracking orders" if n is None else f"Tracking {n} order{'s' if n != 1 else ''}", "Demented Toolbox")
+                pipe.activity("Tracking orders" if n is None else f"Tracking {n} order{'s' if n != 1 else ''}", ars or "Demented Toolbox")
                 STATE.update(connected=True, note="Showing on your Discord profile.")
         except OSError:
             if pipe:

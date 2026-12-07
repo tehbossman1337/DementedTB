@@ -1,5 +1,66 @@
 /* Arsenal pages + Settings */
-const CO = { q: '', retailer: '', bot: '', proxy: '', range: 'all', from: '', to: '', match: 'all', orders: true, data: null };
+const CO = { q: '', retailer: '', bot: '', proxy: '', range: 'all', from: '', to: '', match: 'all', orders: true, data: null, sel: new Set() };
+
+function checkoutBulk(ids, d) {
+  const F = [['store', 'Store', d.retailers], ['bot', 'Bot', d.bots], ['proxy_list', 'Proxy list', d.proxies], ['profile', 'Profile', []], ['price', 'Price ($)', []], ['status', 'Status', null]];
+  modal(`<h2>Edit ${ids.length} checkout${ids.length > 1 ? 's' : ''}</h2><p>Tick the fields to change. Everything else stays as it is.</p>
+    ${F.map(([k, l, list]) => `<div class="fld bulkf"><label class="tog"><input type="checkbox" class="ck" data-on="${k}">${l}</label>${list === null
+      ? `<select class="sel" data-f="${k}" disabled><option value="success">Checked out</option><option value="review">Held for review</option><option value="cancelled">Cancelled</option></select>`
+      : `<input class="inp" data-f="${k}" list="bl-${k}" disabled><datalist id="bl-${k}">${list.map(x => `<option>${esc(x)}`).join('')}</datalist>`}</div>`).join('')}
+    <div class="err hidden" id="cberr"></div><div class="mfoot"><button class="btn" data-close>Cancel</button><button class="btn p" id="cbsv">Save</button></div>`, {
+    onMount: m => {
+      $$('[data-on]', m).forEach(c => c.onchange = () => { const i = $(`[data-f="${c.dataset.on}"]`, m); i.disabled = !c.checked; if (c.checked) i.focus(); });
+      $('#cbsv', m).onclick = async () => {
+        const fields = {}; $$('[data-on]', m).filter(c => c.checked).forEach(c => fields[c.dataset.on] = $(`[data-f="${c.dataset.on}"]`, m).value);
+        if (!Object.keys(fields).length) { $('#cberr', m).textContent = 'Tick at least one field'; $('#cberr', m).classList.remove('hidden'); return; }
+        try { await api('/api/arsenal/checkouts/bulk', { ids, fields }); closeModal(); CO.sel.clear(); toast('Updated'); loadCheckouts(); }
+        catch (x) { $('#cberr', m).textContent = x.message; $('#cberr', m).classList.remove('hidden'); }
+      };
+    }
+  });
+}
+
+/* ---------------------------------------------------------------- Arsenal: Needs attention */
+PAGES.ars_attention = async function (v) {
+  const T = S.tok;
+  const d = await api('/api/arsenal/attention'); if (T !== S.tok) return;
+  const pre = await api('/api/prefs');
+  const row = r => `<div class="item" data-cid="${r.id}"><div style="flex:1;min-width:0"><div class="t">${esc(r.product)}</div><div class="s">${esc(r.store || '—')} · ${esc(r.bot || '—')} · ${fdt(r.ts)}${r.order ? ' · order ' + esc(r.order.order_number) : ''}</div></div><div class="r">REPLACE</div></div>`;
+  const sec = (title, note, body) => `<div class="card"><div class="hd"><h3>${title}</h3></div>${note ? `<p class="small muted" style="margin:0 0 10px">${note}</p>` : ''}${body}</div>`;
+  v.innerHTML = `<div class="page"><div class="ph"><div><h1>Needs attention</h1><p>Checkouts that want a decision from you. When this list is empty, everything in Arsenal is priced, matched and read.</p></div></div>
+    ${d.count || d.suggestions.length ? '' : '<div class="empty"><b>All clear</b>Nothing in Arsenal needs you right now.</div>'}
+    ${d.suggestions.length ? sec('Price suggestions', 'Accepting one makes a price rule, so future checkouts of that product are priced too.', d.suggestions.map((s, i) => `<div class="item"><div style="flex:1"><div class="t">${esc(s.product)}</div><div class="s">${esc(s.store || 'Any store')} · ${s.count} unpriced · ${esc(s.why)}</div></div><div class="r"><b style="margin-right:10px">${money(s.price)}</b><button class="btn sm p" data-acc="${i}">Accept</button></div></div>`).join('')) : ''}
+    ${d.review.length ? sec(`Held for review (${d.review.length})`, 'The bot says the store is reviewing these. Mark them once you know.', d.review.map(r => row(r).replace('REPLACE', '<button class="btn sm" data-ok>Went through</button><button class="btn sm ghost" data-cx>Cancelled</button>')).join('')) : ''}
+    ${d.suggested.length ? sec(`Suggested order matches (${d.suggested.length})`, '', d.suggested.map(r => row(r).replace('REPLACE', '<button class="btn sm p" data-conf>Confirm</button><button class="btn sm ghost" data-rej>Not this order</button>')).join('')) : ''}
+    ${d.unpriced.length ? sec(`Unpriced (${d.unpriced.length})`, 'No price in the bot post and no price rule matches.', d.unpriced.slice(0, 100).map(r => row(r).replace('REPLACE', '<button class="btn sm" data-rule>Price rule…</button>')).join('')) : ''}
+    ${d.unsupported.length ? sec('Not yet supported', 'Posts from these webhooks weren\'t recognised. Rename one or merge it into a bot you already have; export the logs (private details removed) so the format can be added.', d.unsupported.map(u => `<div class="item" data-wh="${esc(u.webhook_name)}"><div style="flex:1"><div class="t">${esc(u.webhook_name || '(no name)')}</div><div class="s">${u.n} post${u.n === 1 ? '' : 's'} · last ${fdt(u.last)}</div></div><div class="r"><button class="btn sm" data-ren>Rename / merge…</button><button class="btn sm ghost" data-dis>Dismiss</button></div></div>`).join('') + '<div class="row" style="margin-top:12px"><button class="btn sm" id="lg-exp">Export logs</button></div>') : ''}
+    <div class="card"><label class="tog" style="margin:0"><span class="sw"><input type="checkbox" id="pl-on" ${pre['arsenal.price_lookup'] === '1' ? 'checked' : ''}><i></i></span>Look up prices on store websites</label><div class="note" style="margin:6px 0 0 52px">Off by default. When a bot post links to the product page, Toolbox opens that page (like a browser would) to read the price for a suggestion.</div></div></div>`;
+  $('#pl-on').onchange = async e => { await api('/api/prefs', { 'arsenal.price_lookup': e.target.checked ? '1' : '0' }); refreshPage(); };
+  $$('[data-acc]', v).forEach(b => b.onclick = async () => { const r = await act(() => api('/api/arsenal/suggestions/accept', d.suggestions[+b.dataset.acc])); if (r) { toast(`Rule made · ${r.priced} priced`); refreshPage(); } });
+  const byId = id => [...d.review, ...d.suggested, ...d.unpriced].find(x => x.id == id);
+  $$('[data-cid]', v).forEach(el => el.onclick = async e => {
+    const r = byId(el.dataset.cid); const k = e.target.closest('button'); if (!k) return;
+    if (k.hasAttribute('data-ok')) await act(() => api('/api/arsenal/checkouts/bulk', { ids: [r.id], fields: { status: 'success' } }));
+    if (k.hasAttribute('data-cx')) await act(() => api('/api/arsenal/checkouts/bulk', { ids: [r.id], fields: { status: 'cancelled' } }));
+    if (k.hasAttribute('data-conf')) await act(() => api('/api/arsenal/checkouts/match', { id: r.id, action: 'confirm' }));
+    if (k.hasAttribute('data-rej')) await act(() => api('/api/arsenal/checkouts/match', { id: r.id, action: 'reject' }));
+    if (k.hasAttribute('data-rule')) return ruleModal({ match: r.product, store: r.store, bot: r.bot, price: '' });
+    refreshPage(); pollShell();
+  });
+  const ex = $('#lg-exp'); if (ex) ex.onclick = async () => { const r = await act(() => api('/api/arsenal/logs/export', {})); if (r) toast('Saved to ' + r.path); };
+  $$('[data-wh]', v).forEach(el => el.onclick = async e => {
+    const w = el.dataset.wh; const k = e.target.closest('button'); if (!k) return;
+    if (k.hasAttribute('data-dis')) { await act(() => api('/api/arsenal/logs/dismiss', { webhook: w })); refreshPage(); pollShell(); }
+    if (k.hasAttribute('data-ren')) {
+      const bots = (await api('/api/arsenal/lists')).bots.map(b => b.name).sort((a, b) => a.localeCompare(b));
+      modal(`<h2>Rename or merge</h2><p>Posts from <b>${esc(w)}</b> will count as this bot. Pick one of yours to merge, or type a new name.</p>
+        <div class="fld"><input class="inp" id="rn" list="rn-l" value="${esc(w)}"><datalist id="rn-l">${bots.map(b => `<option>${esc(b)}`).join('')}</datalist></div>
+        <div class="err hidden" id="rnerr"></div><div class="mfoot"><button class="btn" data-close>Cancel</button><button class="btn p" id="rngo">Save</button></div>`, {
+        onMount: m => $('#rngo', m).onclick = async () => { try { await api('/api/arsenal/logs/name', { webhook: w, bot: $('#rn', m).value }); closeModal(); toast('Saved'); refreshPage(); } catch (x) { $('#rnerr', m).textContent = x.message; $('#rnerr', m).classList.remove('hidden'); } }
+      });
+    }
+  });
+};
 
 PAGES.checkouts = async function (v) {
   const T = S.tok;
@@ -12,7 +73,7 @@ PAGES.checkouts = async function (v) {
       <span id="ccust" class="row ${CO.range === 'custom' ? '' : 'hidden'}"><input type="date" class="inp" id="cfrom" style="width:150px" value="${CO.from}"><span class="muted">to</span><input type="date" class="inp" id="cto" style="width:150px" value="${CO.to}"></span>
       <label class="tog" style="margin:0"><span class="sw"><input type="checkbox" id="c-ord" ${CO.orders ? 'checked' : ''}><i></i></span>Include orders from Tracking</label>
       <div class="chips" id="cmatch">${[['all', 'All'], ['unmatched', 'Unmatched'], ['matched', 'Matched'], ['suggested', 'Suggested'], ['rejected', 'Rejected']].map(([k, l]) => `<button data-m="${k}" class="${CO.match === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-    <div id="c-list"></div></div>`;
+    <div id="co-bulk"></div><div id="c-list"></div></div>`;
   let t; const redraw = () => { clearTimeout(t); t = setTimeout(loadCheckouts, 120); };
   $('#cq').oninput = e => { CO.q = e.target.value; redraw(); };
   for (const [id, k] of [['cret', 'retailer'], ['cbot', 'bot'], ['cpx', 'proxy']]) $('#' + id).onchange = e => { CO[k] = e.target.value; loadCheckouts(); };
@@ -35,7 +96,7 @@ async function loadCheckouts() {
     <div class="stat"><div class="k">Checkouts</div><div class="v">${st.count}</div><div class="d">${st.units} unit${st.units === 1 ? '' : 's'}</div></div>
     <div class="stat"><div class="k">Spend</div><div class="v">${money(st.spend)}</div><div class="d">Linked Order Tracker total where linked${st.unpriced ? ` · ${st.unpriced} unpriced` : ''}</div></div>
     <div class="stat"><div class="k">Stick rate</div>${st.stick_rate == null ? '<div class="dash"></div>' : `<div class="v green">${Math.round(st.stick_rate * 100)}%</div>`}<div class="d">${st.stick_rate == null ? 'No rated checkouts yet' : `${st.rated} confirmed by the tracker`}</div></div>
-    <div class="stat"><div class="k">Tracker-confirmed</div><div class="v">${st.confirmed}</div><div class="d">Linked to one of your orders</div></div>
+    <div class="stat"><div class="k">Hit rate</div>${d.hit.rate == null ? '<div class="dash"></div>' : `<div class="v">${Math.round(d.hit.rate * 100)}%</div>`}<div class="d">${d.hit.success} checked out · ${d.hit.failed} declined</div></div>
     <div class="stat"><div class="k">Bot-reported</div><div class="v red">${st.bot_reported}</div><div class="d">No linked order · rated from bot report</div></div></div>`;
   const L = $('#c-list');
   if (!d.items.length) {
@@ -43,15 +104,24 @@ async function loadCheckouts() {
     L.innerHTML = `<div class="empty" style="padding:70px 24px"><b>${none ? 'No checkouts yet' : 'No checkouts match these filters'}</b>${none ? 'Link a server and watch a channel to start scraping success webhooks, or add one by hand.' : 'Try a different filter.'}${none ? '<br><button class="btn p" id="c-hand">Add a checkout by hand</button>' : ''}</div>`;
     const h = $('#c-hand'); if (h) h.onclick = () => checkoutForm(); return;
   }
-  L.innerHTML = `<div class="card" style="padding:8px 24px 14px"><div class="tbl-wrap"><table class="t" id="co-t"><thead><tr><th>Product</th><th>Store</th><th>Bot</th><th>Proxy list</th><th>Price</th><th>Qty</th><th>Date</th><th>Match</th><th></th></tr></thead><tbody>
-    ${d.items.map(r => `<tr data-id="${r.id}"><td class="p"><div class="pcell">${r.image ? `<div class="pb"><img src="${esc(r.image)}" onerror="this.parentNode.innerHTML='${esc((r.store || '?')[0])}'"></div>` : `<div class="pb" style="background:#2a2a38;color:#cfd0dc">${esc((r.store || r.product || '?')[0].toUpperCase())}</div>`}<div><div>${esc(r.product)}</div>${r.size ? `<div class="muted small">Size ${esc(r.size)}</div>` : ''}</div></div></td>
+  L.innerHTML = `<div class="card" style="padding:8px 24px 14px"><div class="tbl-wrap"><table class="t" id="co-t"><thead><tr><th style="width:34px"><input type="checkbox" class="ck" id="co-all"></th><th>Product</th><th>Store</th><th>Bot</th><th>Proxy list</th><th>Price</th><th>Qty</th><th>Date</th><th>Match</th><th></th></tr></thead><tbody>
+    ${d.items.map(r => `<tr data-id="${r.id}" class="${CO.sel.has(r.id) ? 'sel' : ''}"><td>${r.kind === 'order' ? '' : `<input type="checkbox" class="ck" ${CO.sel.has(r.id) ? 'checked' : ''}>`}</td><td class="p"><div class="pcell">${r.image ? `<div class="pb"><img src="${esc(r.image)}" onerror="this.parentNode.innerHTML='${esc((r.store || '?')[0])}'"></div>` : `<div class="pb" style="background:#2a2a38;color:#cfd0dc">${esc((r.store || r.product || '?')[0].toUpperCase())}</div>`}<div><div>${esc(r.product)}${r.status === 'cancelled' ? ' <span class="pill cancelled"><i></i>Cancelled</span>' : r.status === 'review' ? ' <span class="pill delayed"><i></i>Held for review</span>' : ''}</div>${r.size ? `<div class="muted small">Size ${esc(r.size)}</div>` : ''}</div></div></td>
     <td>${esc(r.store || '—')}</td><td>${r.kind === 'order' ? '<span class="tag">From Tracking</span>' : esc(r.bot || '—')}</td><td>${esc(r.proxy_list || '—')}</td>
     <td style="font-weight:600">${r.price == null ? '<span class="muted">Unpriced</span>' : money(r.price)}${r.price_source === 'rule' ? '<span class="tag">From your price rule</span>' : ''}</td><td>${r.qty}</td><td>${fdt(r.ts)}</td>
     <td>${pill(r.match_status, r.match_status[0].toUpperCase() + r.match_status.slice(1))}${r.order ? `<div class="mono dim" style="margin-top:3px">${esc(r.order.order_number)}</div>` : ''}</td>
     <td><button class="iconbtn" data-menu>${icon('dots', 18)}</button></td></tr>`).join('')}</tbody></table></div></div>`;
+  const bar = $('#co-bulk'); const ids = d.items.filter(x => x.kind !== 'order').map(x => x.id);
+  for (const id of [...CO.sel]) if (!ids.includes(id)) CO.sel.delete(id);
+  bar.innerHTML = CO.sel.size ? `<div class="bulk"><b>${CO.sel.size} selected</b><button class="btn sm" id="cb-edit">Edit…</button><button class="btn sm danger" id="cb-del">Delete</button><button class="btn sm ghost" id="cb-clr">Clear</button></div>` : '';
+  if (CO.sel.size) {
+    $('#cb-clr').onclick = () => { CO.sel.clear(); loadCheckouts(); };
+    $('#cb-edit').onclick = () => checkoutBulk([...CO.sel], d);
+    $('#cb-del').onclick = async () => { if (await confirmBox(`Delete ${CO.sel.size} checkout${CO.sel.size > 1 ? 's' : ''}?`, 'They stay hidden even if their channel is scanned again.', 'Delete', true)) { await act(() => api('/api/arsenal/checkouts/delete', { ids: [...CO.sel] })); CO.sel.clear(); loadCheckouts(); } };
+  }
+  const all = $('#co-all'); all.checked = ids.length > 0 && ids.every(i => CO.sel.has(i)); all.onclick = e => { ids.forEach(i => e.target.checked ? CO.sel.add(i) : CO.sel.delete(i)); loadCheckouts(); };
   $$('#co-t tbody tr').forEach(tr => {
     const r = d.items.find(x => x.id == tr.dataset.id);
-    tr.onclick = e => { if (!e.target.closest('[data-menu]')) checkoutForm(r); };
+    tr.onclick = e => { if (e.target.classList.contains('ck')) { e.target.checked ? CO.sel.add(r.id) : CO.sel.delete(r.id); loadCheckouts(); return; } if (!e.target.closest('[data-menu]')) checkoutForm(r); };
     if (r.kind === 'order') {  // an order from Tracking (no bot reported it): open it there
       tr.onclick = e => { if (!e.target.closest('[data-menu]')) orderDrawer(r.link_order_id); };
       $('[data-menu]', tr).onclick = e => menu(e, [{ label: 'Open order', fn: () => orderDrawer(r.link_order_id) }, { label: 'Add as a checkout…', fn: () => checkoutForm({ product: r.product, store: r.store, qty: r.qty, price: r.price, order_number: r.order_number, email: r.email, ts: r.ts }) }]);
@@ -255,6 +325,7 @@ PAGES.settings = async function (v) {
    <div class="card"><h3>Discord status</h3><p>Shows <b>Playing Demented Toolbox</b> on your Discord profile while the app is open, with how long it's been running. Needs the Discord desktop app on the same machine — the browser version can't be reached.</p>
      <label class="tog" style="margin-bottom:12px"><span class="sw"><input type="checkbox" id="pr-en" ${s.presence.enabled ? 'checked' : ''}><i></i></span>Show Demented Toolbox on my Discord profile</label>
      <label class="tog" style="margin-bottom:14px"><span class="sw"><input type="checkbox" id="pr-ct" ${s.presence.counts ? 'checked' : ''}><i></i></span>Include my order counts</label>
+     <label class="tog" style="margin-bottom:14px"><span class="sw"><input type="checkbox" id="pr-ar" ${s.presence.arsenal ? 'checked' : ''}><i></i></span>Show my checkouts and hit rate (Arsenal)</label>
      <div class="fld" style="max-width:420px"><label class="f">Discord application ID</label><input class="inp" id="pr-id" placeholder="From discord.com/developers → your app → General Information" value="${esc(s.presence.client_id || '')}"></div>
      <div class="note">${esc(s.presence.note)}</div></div>
    <div class="card"><h3>Send logs for support</h3><p>Saves a text file describing what the app has seen — useful when an order isn't picked up. Email subjects are never included. Hiding email addresses additionally replaces them with labels like <code>account1</code> and strips webhook URLs and password-style values, so the file stays readable without exposing your inboxes.</p>
@@ -284,8 +355,8 @@ PAGES.settings = async function (v) {
    <div class="card red"><h3>Fresh start</h3><p>Erases everything in the app — orders, email accounts, webhooks, checkouts, settings — and leaves it like a new install. Your license stays signed in.</p>
      <label class="f">Type <b style="color:var(--text)">FRESH START</b> to confirm</label><div class="row"><input class="inp" id="fs-c" style="max-width:400px"><button class="btn danger" id="fs-go" disabled>Erase everything</button></div></div></div>`;
   const post = (p, b, m) => act(() => api(p, b), m);
-  const pres = () => post('/api/settings/presence', { enabled: $('#pr-en').checked, counts: $('#pr-ct').checked, client_id: $('#pr-id').value });
-  $('#pr-en').onchange = pres; $('#pr-ct').onchange = pres; $('#pr-id').onchange = pres;
+  const pres = () => post('/api/settings/presence', { enabled: $('#pr-en').checked, counts: $('#pr-ct').checked, arsenal: $('#pr-ar').checked, client_id: $('#pr-id').value });
+  $('#pr-en').onchange = pres; $('#pr-ct').onchange = pres; $('#pr-ar').onchange = pres; $('#pr-id').onchange = pres;
   $('#lg-go').onclick = async e => { const r = await busy(e.currentTarget, () => post('/api/logs/export', { hide_emails: $('#lg-h').checked })); if (r) { toast('Saved to ' + r.path); api('/api/open_folder', {}); } };
   const snaps = async () => {
     const box = $('#sn-list'); if (!box) return;

@@ -774,7 +774,7 @@ from dt import updater as _up4, tls as _tls, ai as _ai, build_info as _bi4, rela
 import tempfile as _tf4, json as _js4
 _d4 = _tf4.mkdtemp()
 _ro = os.path.join(_d4, "ro"); os.makedirs(os.path.join(_ro, "Demented Toolbox.app")); os.chmod(_ro, 0o555)
-if os.geteuid() != 0:
+if os.name != "nt" and os.geteuid() != 0:
     check("Mac update moves a stuck copy into Applications", _up4.mac_target(os.path.join(_ro, "Demented Toolbox.app")).endswith("Applications/Demented Toolbox.app"))
 check("Mac update keeps an app in a writable folder (external drive) where it is", _up4.mac_target(os.path.join(_d4, "Demented Toolbox.app")) == os.path.join(_d4, "Demented Toolbox.app"))
 check("Mac update moves a translocated copy", _up4.mac_target("/private/var/folders/x/AppTranslocation/ABC/d/Demented Toolbox.app").endswith("Applications/Demented Toolbox.app"))

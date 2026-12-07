@@ -120,7 +120,7 @@ jobs:
           T=$([ "${{ matrix.arch }}" = intel ] && echo x86_64 || echo arm64)-apple-macos13.0
           xcrun swiftc -O -parse-as-library -target "$T" app/ai_helper/main.swift -o app/ai_helper/dt-ai
           app/ai_helper/dt-ai --check || true
-          if xcrun --show-sdk-path | grep -q "MacOSX2[6-9]\|MacOSX[3-9][0-9]"; then echo "built with the macOS 26+ SDK: Foundation Models included"; else echo "older SDK: helper built without Foundation Models (answers 'not available')"; fi
+          V=$(xcrun --show-sdk-version); echo "macOS SDK $V"; case "$V" in 2[6-9]*|[3-9][0-9]*) echo "Foundation Models compiled in";; *) echo "older SDK: helper answers 'not available'";; esac
       - name: TLS in this build
         run: python -c "import sys; sys.path.insert(0, 'app'); from dt import tls; print(tls.status())"
       - name: Build app
@@ -184,4 +184,22 @@ jobs:
       - name: Add to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "build-${{ github.run_number }}" "DementedToolbox-mac-${{ matrix.arch }}.dmg" --clobber
+        run: |
+          for i in 1 2 3 4 5; do  # GitHub sometimes answers "release not found" for a release made minutes ago; it's there on a retry
+            gh release upload "build-${{ github.run_number }}" "DementedToolbox-mac-${{ matrix.arch }}.dmg" --clobber -R "${{ github.repository }}" && exit 0
+            sleep 15
+          done; exit 1
+
+  probe-tls:
+    # Which Python/OpenSSL would give post-quantum TLS (OpenSSL 3.5+)? Informational only.
+    if: always()
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+        py: ["3.13", "3.14"]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    steps:
+      - uses: actions/setup-python@v6
+        with: { python-version: "${{ matrix.py }}" }
+      - run: python -c "import ssl, sys; print(sys.version.split()[0], ssl.OPENSSL_VERSION, 'post-quantum' if ssl.OPENSSL_VERSION_INFO >= (3, 5) else 'classic')"

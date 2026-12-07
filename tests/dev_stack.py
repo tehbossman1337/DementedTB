@@ -52,7 +52,12 @@ if os.environ.get("SEED", "1") == "1":
     if os.environ.get("INBOX_LIVE") == "1":  # the UI test checks that new mail shows up on its own
         inbox.INTERVAL = 3
         threading.Thread(target=inbox.loop, args=(3,), daemon=True).start()
-        threading.Timer(10, lambda: FI.add(FI.make("Best Buy <BestBuyInfo@emailinfo.bestbuy.com>", "Your Best Buy order has been received", "Order BBY01-806123456789 is confirmed."))).start()
+        def _new_mail_later():  # the inbox test deletes "Delivered: Charizard" and then expects new mail to show up on its own
+            while any(b"Delivered: Charizard" in m["raw"] and "\\Deleted" not in m["flags"] for m in FI.box("INBOX")["msgs"]):
+                time.sleep(0.5)
+            time.sleep(2)
+            FI.add(FI.make("Best Buy <BestBuyInfo@emailinfo.bestbuy.com>", "Your Best Buy order has been received", "Order BBY01-806123456789 is confirmed."))
+        threading.Thread(target=_new_mail_later, daemon=True).start()
 srv, port = S.make_server(int(os.environ.get("APORT", 18766)))
 print(json.dumps({"key": KEY, "app": f"http://127.0.0.1:{port}", "tmp": TMP}), flush=True)
 srv.serve_forever()

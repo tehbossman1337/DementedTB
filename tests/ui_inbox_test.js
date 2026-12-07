@@ -36,7 +36,7 @@ const [, , APP, KEY, OUT] = process.argv; let fails = 0; const ok = (c, m) => { 
   await p.click('[data-x="addord"]'); await p.waitForSelector('.ib-ordbar >> text=Already in Tracking', { timeout: 5000 }).catch(() => ok(false, 'added to tracking'));
   await p.click('.ib-row >> text=Delivered: Charizard'); await p.waitForSelector('[data-x="del"]'); await p.click('[data-x="del"]'); await p.waitForTimeout(800);
   ok(await p.locator('.ib-row >> text=Delivered: Charizard').count() === 0, 'deleted');
-  // new mail arrives on its own (dev stack adds one ~10s after start; the app checks every few seconds in this test)
+  // new mail arrives on its own (the dev stack adds one right after the delete above; the app checks every few seconds in this test)
   await p.waitForSelector('.ib-row >> text=Your Best Buy order', { timeout: 25000 }).catch(() => ok(false, 'new mail did not appear by itself'));
   ok(await p.locator('.ib-row.new').count() === 1, 'new mail is unread');
   await p.screenshot({ path: OUT + '/inbox-new.png' });

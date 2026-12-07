@@ -160,3 +160,20 @@ EXTRA = [
 ]
 # a UPS email for the T-Mobile package above
 UPS_DELIVERED = _msg("UPS <mcinfo@ups.com>", "UPS Update: Package Delivered", _html("Delivered", ["Your package was delivered.", "Tracking Number: 1Z999AA10123456785"]), T0 + 2 * 86400)
+
+
+# batch 2: raffle wins, a Target order with a ship-to block, a Shopify order with a product photo, Amazon Hub pickup
+RAFFLE_TARGET = _msg("Target <noreply@oe1.target.com>", "Congratulations, you won the drawing!", _html("You won", [
+    "You have been selected to purchase the Phantasmal Flames Mega Charizard Ultra Box.",
+    "Complete your purchase by December 9, 2026 at 11:59 PM CT."]), T0)
+TARGET_SHIPTO = _msg("Target <orders@oe1.target.com>", "Thanks for your order! #902003976659999", _html("Order", [
+    "Thanks for your order.", "Order #902003976659999", _item("Phantasmal Flames Mega Charizard Ultra Box", 1, "119.99"),
+    "Shipping to:", "Charles Smith", "123 Main St Apt 4", "Ann Arbor, MI 48104", "Order total $129.59"]), T0 + 3600)
+SHOPIFY_PHOTO = _msg("Jellycat <hello@jellycat.com>", "Order #JC77712 confirmed", _html("Thanks", [
+    "Thank you for your purchase!", "Order #JC77712",
+    '<img src="https://cdn.shopify.com/s/files/1/0001/files/jellycat_logo.png" width="120">',
+    '<img src="https://cdn.shopify.com/s/files/1/0001/products/bashful-bunny.jpg?v=1" width="80" alt="Bashful Bunny">',
+    _item("Bashful Bunny Medium", 1, "30.00"), "Total $36.40"]), T0)
+AMAZON_HUB = _msg("Amazon.com <shipment-tracking@amazon.com>", "Your package is ready for pickup", _html("Pickup", [
+    "Order # 112-3344556-7788990", "Your package is ready for pickup at Amazon Hub Locker - Ember.", "Your pickup code is 482913.",
+    "Pick up by Friday, December 12."]), T0)

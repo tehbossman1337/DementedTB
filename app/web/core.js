@@ -9,6 +9,8 @@ const store = { get(k, d) { try { const v = localStorage.getItem('dt.' + k); ret
 
 const IC = {
   truck: '<path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="17.5" r="1.7"/><circle cx="17" cy="17.5" r="1.7"/>',
+  ticket: '<path d="M3 8a2 2 0 002-2h14a2 2 0 002 2v2a2 2 0 000 4v2a2 2 0 01-2 2H5a2 2 0 01-2-2v-2a2 2 0 000-4z"/><path d="M14 6v12" stroke-dasharray="2 2"/>',
+  tag: '<path d="M3 12V4a1 1 0 011-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
   box: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>',
   bell: '<path d="M6 16V11a6 6 0 0112 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 004 0"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 7l8.5 6 8.5-6"/>',
@@ -101,12 +103,12 @@ const readText = f => new Promise((res, rej) => { const r = new FileReader(); r.
 /* ---------- state + shell */
 const S = { route: 'tracking', info: null, page: null, shell: null, tok: 0 };
 const NAV = [
-  { id: 'tracker', label: 'Order Tracker', icon: 'truck', items: [['tracking', 'Tracking', 'box'], ['stick', 'Stick rates', 'chart'], ['inbox', 'Inbox', 'inbox'], ['email', 'Email accounts', 'mail'], ['webhooks', 'Discord webhooks', 'discord']] },
+  { id: 'tracker', label: 'Order Tracker', icon: 'truck', items: [['tracking', 'Tracking', 'box'], ['raffles', 'Raffles', 'ticket'], ['stick', 'Stick rates', 'chart'], ['inbox', 'Inbox', 'inbox'], ['email', 'Email accounts', 'mail'], ['webhooks', 'Discord webhooks', 'discord']] },
   { id: 'arsenal', label: 'Arsenal', icon: 'target', items: [['checkouts', 'Checkouts', 'doc'], ['servers', 'Servers & channels', 'discord'], ['bots', 'Bots & proxies', 'layers'], ['rules', 'Price rules', 'doc']] },
   { id: 'inv', label: 'Inventory', icon: 'archive', items: [['inv_dash', 'Dashboard', 'chart'], ['inv_items', 'Items', 'box'], ['inv_sales', 'Sales', 'tag'], ['inv_receipts', 'Receipts', 'receipt'], ['inv_scan', 'Scan station', 'scan'], ['inv_tax', 'Tax summary', 'doc'], ['inv_settings', 'Fees & settings', 'gear']] },
   { id: 'vault', label: 'Profiles & Accounts', icon: 'user', items: [['profiles', 'Profiles', 'card'], ['siteaccts', 'Accounts', 'key']] },
 ];
-const TITLES = { tracking: ['Order Tracker', 'Tracking'], attention: ['Order Tracker', 'Needs attention'], stick: ['Order Tracker', 'Stick rates'], inbox: ['Order Tracker', 'Inbox'], email: ['Order Tracker', 'Email accounts'], webhooks: ['Order Tracker', 'Discord webhooks'],
+const TITLES = { tracking: ['Order Tracker', 'Tracking'], raffles: ['Order Tracker', 'Raffles'], attention: ['Order Tracker', 'Needs attention'], stick: ['Order Tracker', 'Stick rates'], inbox: ['Order Tracker', 'Inbox'], email: ['Order Tracker', 'Email accounts'], webhooks: ['Order Tracker', 'Discord webhooks'],
   checkouts: ['Arsenal', 'Checkouts'], servers: ['Arsenal', 'Servers & channels'], bots: ['Arsenal', 'Bots & proxies'], rules: ['Arsenal', 'Price rules'], profiles: ['Profiles & Accounts', 'Profiles'], siteaccts: ['Profiles & Accounts', 'Accounts'], inv_dash: ['Inventory', 'Dashboard'], inv_items: ['Inventory', 'Items'], inv_sales: ['Inventory', 'Sales'], inv_receipts: ['Inventory', 'Receipts'], inv_scan: ['Inventory', 'Scan station'], inv_tax: ['Inventory', 'Tax summary'], inv_settings: ['Inventory', 'Fees & settings'], settings: ['Demented Toolbox', 'Settings'] };
 
 function renderShell() {

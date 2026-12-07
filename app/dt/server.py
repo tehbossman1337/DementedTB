@@ -266,6 +266,37 @@ def _(c, b):
     return {"ok": True}
 
 
+@post("/api/orders/bulk")
+def _(c, b):
+    return {"ok": True, "changed": orders.bulk_edit(c, [int(i) for i in b.get("ids") or []], b.get("fields") or {})}
+
+
+@post("/api/orders/image")
+def _(c, b):
+    orders.set_image(c, int(b["id"]), b.get("url"))
+    return {"ok": True}
+
+
+@get("/api/raffles")
+def _(c, q):
+    from . import raffles
+    return {"raffles": raffles.list_all(c)}
+
+
+@post("/api/raffles/link")
+def _(c, b):
+    from . import raffles
+    raffles.link(c, int(b["id"]), int(b["order_id"]))
+    return {"ok": True}
+
+
+@post("/api/raffles/dismiss")
+def _(c, b):
+    from . import raffles
+    raffles.dismiss(c, int(b["id"]))
+    return {"ok": True}
+
+
 @post("/api/orders/move")
 def _(c, b):
     orders.move_retailer(c, int(b["id"]), b.get("retailer"))

@@ -666,5 +666,60 @@ check("Shopify store order is picked up by the Universal Detector", _ml2.process
 check("DoorDash link becomes the tracking page", _P.guess_carrier("https://track.doordash.com/share/x/track") == "DoorDash")
 check("delayed sits between shipped and delivered", _o2.next_status("shipped", "delayed") == "delayed" and _o2.next_status("delayed", "delivered") == "delivered" and _o2.next_status("out_for_delivery", "delayed") == "out_for_delivery")
 
+# batch 2: raffles, ship-to, photos, bulk edit, pickup codes, catch-up, carrier timing, Discord extras
+from dt import raffles as _rf, delivery as _dl, notify as _nt
+_c10.commit(); _c11 = _d3.connect()
+check("raffle win is listed with its deadline", _ml2.process_message(_c11, "<b2-r>", _RS.RAFFLE_TARGET, "me@icloud.com", [], set(), announce=False) == "raffle"
+      and _rf.list_all(_c11)[0]["deadline"] == "2026-12-09 23:59" and "Phantasmal" in _rf.list_all(_c11)[0]["product"])
+_ml2.process_message(_c11, "<b2-t>", _RS.TARGET_SHIPTO, "me@icloud.com", [], set(), announce=False)
+_t11 = _c11.execute("SELECT * FROM orders WHERE order_number='902003976659999'").fetchone()
+check("Target ship-to address is read", _t11 and _t11["ship_to"] == "Charles Smith, 123 Main St Apt 4, Ann Arbor, MI 48104", _t11 and _t11["ship_to"])
+check("raffle win links to the confirmation from the same account", _rf.list_all(_c11)[0]["order_id"] == _t11["id"], (_rf.list_all(_c11), _t11["id"]))
+check("'Raffle won' is the first history step", _o2.order_detail(_c11, _t11["id"])["events"][0]["status"] == "raffle")
+_ml2.process_message(_c11, "<b2-j>", _RS.SHOPIFY_PHOTO, "me@icloud.com", [], set(), announce=False)
+check("Shopify product photo is picked (not the logo)", (_c11.execute("SELECT image FROM orders WHERE order_number='JC77712'").fetchone() or [""])[0].endswith("bashful-bunny.jpg?v=1"))
+_hb = _ml2.body_text(_RS.AMAZON_HUB)
+_hev, _ = _P.parse_email(_RS.AMAZON_HUB["From"], _RS.AMAZON_HUB["Subject"], _hb, _RS.AMAZON_HUB["Date"])
+check("Amazon Hub pickup location and date are read", _hev and "Amazon Hub Locker - Ember" in _hev.get("pickup", "") and "December 12" in _hev["pickup"], _hev and _hev.get("pickup"))
+check("pickup codes are hidden", "482913" not in _P.hide_codes("Your pickup code is 482913"))
+_o2.bulk_edit(_c11, [_t11["id"]], {"carrier": "UPS", "eta": "2026-12-10", "product": "SPC"})
+_t11 = _c11.execute("SELECT * FROM orders WHERE id=?", (_t11["id"],)).fetchone()
+check("bulk edit changes only the fields given", _t11["carrier"] == "UPS" and _t11["eta"] == "2026-12-10" and _t11["product"] == "SPC" and _t11["ship_to"].startswith("Charles"))
+try:
+    _o2.bulk_edit(_c11, [_t11["id"]], {"eta": "soon"}); check("bulk edit rejects a bad date", False)
+except ValueError:
+    check("bulk edit rejects a bad date", True)
+try:
+    _o2.set_image(_c11, _t11["id"], "javascript:alert(1)"); check("photo must be https or a picture", False)
+except ValueError:
+    check("photo must be https or a picture", True)
+from datetime import datetime as _dt, timedelta as _td
+_c11.execute("UPDATE orders SET status='shipped', eta='' WHERE id=?", (_t11["id"],))
+_c11.execute("INSERT INTO order_events(order_id,ts,status,note) VALUES(?,?,?,?)", (_t11["id"], _dt.now().isoformat(timespec="seconds"), "shipped", "t"))
+_r11 = _c11.execute("SELECT * FROM orders WHERE id=?", (_t11["id"],)).fetchone()
+check("carrier tracking waits 24h after the ship email", not _dl.ready(_c11, _r11) and _dl.ready(_c11, _r11, _dt.now() + _td(hours=25)))
+_c11.execute("UPDATE orders SET eta=?, tracking=? WHERE id=?", (_dt.now().strftime("%Y-%m-%d"), "1Z999AA10123456785", _t11["id"]))
+check("packages due today are checked right away", _dl.ready(_c11, _c11.execute("SELECT * FROM orders WHERE id=?", (_t11["id"],)).fetchone()) and _dl.due_today(_c11) >= 1, (_dl.due_today(_c11), dict(_c11.execute("SELECT * FROM orders WHERE id=?", (_t11["id"],)).fetchone())))
+_sent = []
+_orig = _nt.post_webhook
+_nt.post_webhook = lambda u, p, timeout=10: _sent.append((u, p)) or "ok"
+_c11.execute("DELETE FROM webhooks")
+_nt.save_webhook(_c11, {"url": "https://discord.com/api/webhooks/1/a", "events": ["shipped"], "name": "A"})
+_nt.save_webhook(_c11, {"url": "https://discord.com/api/webhooks/2/b", "events": ["placed"], "name": "B", "show_address": True})
+_c11.commit()
+_nt.notify(_c11, "on_the_move", "On the move: Target", "SPC", fields={"Order": "1", "_ship_to": "1 Main St, MI 48104", "_image": "https://x/y.jpg", "_caught_up": True})
+import time as _tm2; _tm2.sleep(0.5)
+_e = {u: p["embeds"][0] for u, p in _sent}
+_a = _e.get("https://discord.com/api/webhooks/1/a") or {}
+check("'On the move' goes to webhooks that post Shipped, address behind a spoiler", any(f["value"] == "||1 Main St, MI 48104||" for f in _a.get("fields", [])), _a)
+check("Discord post carries the photo and the caught-up note", (_a.get("thumbnail") or {}).get("url") == "https://x/y.jpg" and "Caught up" in _a.get("footer", {}).get("text", ""))
+_nt.notify(_c11, "raffle", "Raffle won: Target", "x", fields={"_ship_to": "1 Main St, MI 48104"})
+_tm2.sleep(0.5)
+_b = [p["embeds"][0] for u, p in _sent if u.endswith("/2/b")]
+check("'Raffle won' goes to webhooks that post Order placed; address shown when allowed", _b and any(f["value"] == "1 Main St, MI 48104" for f in _b[-1]["fields"]))
+_nt.post_webhook = _orig
+_old = _RS._msg("Target <orders@oe1.target.com>", "Your order has been delivered #902003976659999", _RS._html("x", ["Your order has been delivered", "Order #902003976659999"]), 1700000000)
+check("old emails read after a restart are marked caught up", _ml2._caught_up(_old) > 7 * 86400)
+
 print(f"{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

@@ -7,7 +7,32 @@ import time
 import urllib.error
 import urllib.request
 
-from . import db, orders
+from datetime import datetime, timedelta
+
+from . import db, notify, orders
+
+FIRST_CHECK = timedelta(hours=24)  # carriers rarely know a label for the first day; checking sooner just wastes the quota
+
+
+def ready(c, r, now=None):
+    """Start asking the carrier 24 hours after the ship email. Packages due today are always checked."""
+    now = now or datetime.now()
+    if r["eta"] and r["eta"][:10] == now.strftime("%Y-%m-%d"):
+        return True
+    e = c.execute("SELECT MIN(ts) FROM order_events WHERE order_id=? AND status IN ('shipped','delayed','out_for_delivery')", (r["id"],)).fetchone()[0]
+    if not e:
+        e = r["updated_at"] if r["status"] != "placed" else None
+    if not e:
+        return r["status"] != "placed"
+    try:
+        return now - datetime.strptime(e[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S") >= FIRST_CHECK
+    except ValueError:
+        return True
+
+
+def due_today(c):
+    today = datetime.now().strftime("%Y-%m-%d")
+    return c.execute("SELECT COUNT(*) FROM orders WHERE substr(eta,1,10)=? AND status IN ('shipped','delayed','out_for_delivery') AND tracking!=''", (today,)).fetchone()[0]
 
 MAP17 = {"InTransit": "shipped", "InfoReceived": "shipped", "OutForDelivery": "out_for_delivery", "AvailableForPickup": "delivered", "Delivered": "delivered"}
 STATE = {"running": False, "last": "", "error": "", "checked": 0, "changed": 0}
@@ -54,7 +79,7 @@ def refresh():
             key = db.get(c, "delivery_key")
             if not key:
                 raise RuntimeError("Add your 17TRACK key first")
-            rows = db.rows(c, "SELECT * FROM orders WHERE tracking!='' AND status IN ('placed','shipped','out_for_delivery')")
+            rows = [r for r in db.rows(c, "SELECT * FROM orders WHERE tracking!='' AND status IN ('placed','shipped','delayed','out_for_delivery')") if ready(c, r)]
             todo = [r for r in rows if not r["track_registered"]]
             for i in range(0, len(todo), 40):
                 data = (_api("register", [{"number": r["tracking"]} for r in todo[i:i + 40]], key).get("data") or {})
@@ -73,9 +98,16 @@ def refresh():
                     ti = a.get("track_info") or {}
                     st = MAP17.get((ti.get("latest_status") or {}).get("status"))
                     ev = ti.get("latest_event") or {}
-                    c.execute("UPDATE orders SET delivery_detail=?, eta=?, track_error='' WHERE id=?",
-                              ((ev.get("description") or "")[:200], str(((ti.get("time_metrics") or {}).get("estimated_delivery_date") or {}).get("from") or "")[:10], r["id"]))
+                    c.execute("UPDATE orders SET delivery_detail=?, eta=?, track_error='', last_scan=?, track_checked=? WHERE id=?",
+                              ((ev.get("description") or "")[:200], str(((ti.get("time_metrics") or {}).get("estimated_delivery_date") or {}).get("from") or "")[:10],
+                               str(ev.get("time_iso") or ev.get("time_utc") or "")[:19].replace("T", " "), db.now(), r["id"]))
                     STATE["checked"] += 1
+                    raw = (ti.get("latest_status") or {}).get("status")
+                    if raw in ("InTransit", "OutForDelivery") and not r["moving_at"]:
+                        c.execute("UPDATE orders SET moving_at=? WHERE id=?", (db.now(), r["id"]))
+                        notify.notify(c, "on_the_move", f"On the move: {r['retailer']}", r["product"] or f"Order {r['order_number']}", link="tracking",
+                                      dedupe=f"o:{r['id']}:moving", fields={"Order": r["order_number"], "Carrier": r["carrier"], "Last scan": (ev.get("description") or "")[:120],
+                                                                           "_ship_to": r["ship_to"] or "", "_image": r["image"] or ""})
                     if st:
                         new = orders.next_status(r["status"], st)
                         if new != r["status"]:
@@ -105,9 +137,12 @@ def poll_loop():
             c = db.connect()
             try:
                 s = settings(c)
+                today = due_today(c)
             finally:
                 c.close()
             wait = s["interval"] * 60
+            if today:
+                wait = min(wait, 1800)  # out for delivery today: recheck every 30 minutes
             if s["enabled"] and s["has_key"]:
                 refresh()
         except Exception:

@@ -264,3 +264,13 @@ input[type=checkbox].ck:checked:after{content:"";position:absolute;left:5px;top:
 .ib-ordbar{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:11px 24px;border-bottom:1px solid var(--line);font-size:13px;color:var(--muted)}.ib-ordbar b{color:var(--text);font-weight:600}
 .ib-boxes button.ib-fold{padding-left:22px;font-size:13px}.ib-fl{display:inline-block;border:1px solid var(--line2);border-radius:5px;padding:0 5px;margin-right:6px;font-size:11px;color:var(--muted)}
 .pill.delayed i{background:#f97316}.pill.delayed{color:#fdba74}
+
+.photo-btn{background:none;border:0;padding:0;cursor:pointer;border-radius:10px;display:block}
+.photo-btn:hover .pb{outline:2px solid var(--acc);outline-offset:1px}
+.pb.big{width:84px;height:84px;font-size:30px;border-radius:14px;background:#8a8a99}
+.bulkf{display:grid;grid-template-columns:180px 1fr;align-items:center;gap:10px}
+.bulkf .inp:disabled{opacity:.45}
+.raf{display:flex;align-items:center;gap:14px}
+.raf .when{font-variant-numeric:tabular-nums}
+.raf.won{opacity:.75}
+.raf.late .when{color:var(--red)}

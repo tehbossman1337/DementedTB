@@ -352,7 +352,7 @@ def parse_email(sender, subject, body, date_header=None, extra="", default=None)
     items = parse_items(body) if status in ("placed", "shipped", "delivered", "out_for_delivery", "partially_cancelled") else []
     items = fix_item_prices(items, money["subtotal"], tot)
     return {"retailer": retailer, "order_number": order_no.upper(), "status": status, "date": d or datetime.now().date().isoformat(),
-            "total": tot, "tracking": tracking, "carrier": guess_carrier(tracking), "items": items, **money}, ""
+            "total": tot, "tracking": tracking, "carrier": guess_carrier(tracking), "items": items, "ship_to": ship_to(body), "pickup": pickup(body), **money}, ""
 
 
 # ------------------------------------------------------------------ Universal Detector: stores we don't list (Shopify and similar)
@@ -398,7 +398,7 @@ def universal(sender, subject, body, date_header=None):
     tracking = _first(TRACKING, body) if status != "placed" else ""
     items = fix_item_prices(parse_items(body), money["subtotal"], tot) if status not in ("cancelled", "refunded") else []
     return {"retailer": store, "order_number": order_no.upper().lstrip("#"), "status": status, "date": d or datetime.now().date().isoformat(), "total": tot,
-            "tracking": tracking, "carrier": guess_carrier(tracking), "items": items, "universal": True, **money}
+            "tracking": tracking, "carrier": guess_carrier(tracking), "items": items, "universal": True, "ship_to": ship_to(body), **money}
 
 
 # ------------------------------------------------------------------ carrier emails (UPS, FedEx, USPS, DoorDash): update the order with that tracking number
@@ -420,3 +420,96 @@ def carrier_event(sender, subject, body):
     if not status or not tr:
         return None
     return {"carrier": carrier, "tracking": tr, "status": status}
+
+
+# ------------------------------------------------------------------ ship-to address
+SHIP_LABEL = re.compile(r"^(shipping to|ship(ping)? to|deliver(ing|y)? to|shipping address|delivery address|ships to|sent to|your order will be delivered to)\s*:?\s*(.*)$", re.I)
+
+
+def ship_to(body):
+    """The delivery address printed in the email (name, street, city/state/ZIP), or ''."""
+    lines = [l.strip() for l in (body or "").splitlines()]
+    for i, ln in enumerate(lines):
+        m = SHIP_LABEL.match(ln)
+        if not m:
+            continue
+        parts = [m.group(4)] if m.group(4) else []
+        for nxt in lines[i + 1:i + 6]:
+            if not nxt or PRICE.search(nxt) or re.match(r"^(billing|payment|order|items?|subtotal|shipping method|delivery method|arriv|estimated)", nxt, re.I):
+                break
+            parts.append(nxt)
+            if re.search(r"\b[A-Z]{2}\s+\d{5}(-\d{4})?\b", nxt):  # ends with STATE ZIP
+                break
+        addr = ", ".join(p.strip(" ,") for p in parts if p.strip(" ,"))
+        if re.search(r"\d", addr) and 8 <= len(addr) <= 200:
+            return addr
+    return ""
+
+
+# ------------------------------------------------------------------ raffle / drawing wins (an invitation to buy, with a deadline)
+RAFFLE = re.compile(r"you('ve| have)? (won|been selected|been chosen)|congratulations.{0,40}(selected|winner|won)|you.?re a winner|invitation to (buy|purchase)|"
+                    r"you.?re invited to (buy|purchase)|(drawing|raffle|lottery) (winner|results?: you)|exclusive (access|invitation) to purchase", re.I)
+MONTHS = "jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec"
+
+
+def raffle(sender, subject, body, date_header=None):
+    """A 'you won the drawing / you're invited to buy' email. Returns {retailer, product, deadline} or None."""
+    if not RAFFLE.search(subject or "") and not RAFFLE.search((body or "")[:400]):
+        return None
+    retailer = detect_retailer(sender, f"{subject}\n{(body or '')[:800]}")
+    if not retailer:
+        return None
+    try:
+        sent = parsedate_to_datetime(date_header) if date_header else datetime.now()
+    except Exception:
+        sent = datetime.now()
+    deadline = ""
+    m = re.search(r"(?:by|before|until|expires?(?: on)?|deadline:?|ends?)\s+(?:\w+day,?\s+)?((?:" + MONTHS + r")[a-z]*\.?\s+\d{1,2}(?:,?\s*\d{4})?)(?:,?\s*(?:at\s*)?(\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?))?", body or "", re.I)
+    if m:
+        txt = re.sub(r"\.", "", m.group(1)).replace(",", "")
+        for fmt in ("%b %d %Y", "%B %d %Y", "%b %d", "%B %d"):
+            try:
+                d = datetime.strptime(txt.replace("Sept", "Sep"), fmt)
+                if d.year == 1900:
+                    d = d.replace(year=sent.year if (d.month, d.day) >= (sent.month, sent.day) else sent.year + 1)
+                tm = (m.group(2) or "11:59 pm").replace(".", "").lower().replace(" ", "")
+                try:
+                    t = datetime.strptime(tm, "%I:%M%p") if ":" in tm else datetime.strptime(tm, "%I%p")
+                    d = d.replace(hour=t.hour, minute=t.minute)
+                except ValueError:
+                    d = d.replace(hour=23, minute=59)
+                deadline = d.strftime("%Y-%m-%d %H:%M")
+                break
+            except ValueError:
+                continue
+    if not deadline:
+        h = re.search(r"within (\d{1,3}) hours", body or "", re.I)
+        if h:
+            from datetime import timedelta
+            deadline = (sent.replace(tzinfo=None) + timedelta(hours=int(h.group(1)))).strftime("%Y-%m-%d %H:%M")
+    prod = ""
+    pm = re.search(r"(?:to (?:buy|purchase)|for)\s+(?:the\s+)?([A-Z][^.!\n]{5,90}?)(?:[.!\n]| by | before )", body or "")
+    if pm and not re.search(r"\b(drawing|raffle|chance|opportunity|order)\b", pm.group(1), re.I):
+        prod = pm.group(1).strip()
+    return {"retailer": retailer, "product": prod, "deadline": deadline, "sent": sent.replace(tzinfo=None).isoformat(timespec="seconds")}
+
+
+# ------------------------------------------------------------------ Amazon Hub / locker pickups
+CODE = re.compile(r"((?:pick ?up|pickup|locker|access) code\s*(?:is)?\s*:?\s*)([A-Z0-9]{4,10})\b", re.I)
+
+
+def hide_codes(text):
+    """Pickup codes are like keys: never show them in lists or Discord."""
+    return CODE.sub(lambda m: m.group(1) + "••••••", text or "")
+
+
+def pickup(body):
+    """'Pick up at Amazon Hub Locker - Ember · by Dec 12' from a ready-for-pickup email, or ''."""
+    b = body or ""
+    if not re.search(r"ready for pick ?up|available for pick ?up|amazon hub|locker", b, re.I):
+        return ""
+    loc = re.search(r"(Amazon Hub (?:Locker|Counter)[^\n,.]{0,60}|[A-Z][\w' ]{2,40} (?:Locker|Counter))", b)
+    by = re.search(r"pick (?:it )?up (?:by|before)\s*:?\s*((?:\w+day,?\s+)?(?:" + MONTHS + r")[a-z]*\.?\s+\d{1,2}(?:,?\s*\d{4})?)", b, re.I)
+    if not loc and not by:
+        return ""
+    return " · ".join(x for x in ["Pick up at " + loc.group(1).strip() if loc else "", "by " + by.group(1).strip() if by else ""] if x)

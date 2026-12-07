@@ -62,11 +62,12 @@ def apply_event(c, ev, account="", manual=False, announce=True):
         for it in items:
             c.execute("INSERT INTO order_items(order_id,name,qty,unit_price,sku) VALUES(?,?,?,?,?)", (oid, it["name"], it.get("qty", 1), it.get("price", 0), it.get("sku", "")))
         _keep_money(c, oid, ev)
-        log_event(c, oid, ev["status"], "Order added")
+        _keep_extras(c, oid, ev)
+        log_event(c, oid, ev["status"], "Order added" + (" · caught up after Toolbox was offline" if ev.get("caught_up") else ""))
         outcome, changed = f"new order ({ev['status']})", True
         if announce:
             notify.notify(c, ev["status"], f"{STATUS_LABEL[ev['status']]}: {r}", prod or f"Order {n}", link="tracking", dedupe=f"o:{oid}:{ev['status']}",
-                          fields={"Order": n, "Total": f"${ev['total']:.2f}" if ev.get("total") else "", "Account": account})
+                          fields={"Order": n, "Total": f"${ev['total']:.2f}" if ev.get("total") else "", "Account": account, **_hook_extras(c, oid, ev)})
     else:
         oid = row["id"]
         new = next_status(row["status"], ev["status"])
@@ -74,10 +75,11 @@ def apply_event(c, ev, account="", manual=False, announce=True):
         outcome = f"{row['status']} -> {new}" if changed else f"no change ({row['status']})"
         if changed:
             c.execute("UPDATE orders SET status=?, updated_at=? WHERE id=?", (new, t, oid))
-            log_event(c, oid, new, "Updated from email")
+            log_event(c, oid, new, "Updated from email" + (" · caught up after Toolbox was offline" if ev.get("caught_up") else ""))
             if announce:
+                _keep_extras(c, oid, ev)
                 notify.notify(c, new, f"{STATUS_LABEL[new]}: {r}", row["product"] or f"Order {n}", link="tracking", dedupe=f"o:{oid}:{new}",
-                              fields={"Order": n, "Account": row["account"] or account})
+                              fields={"Order": n, "Account": row["account"] or account, **_hook_extras(c, oid, ev)})
         if ev.get("total") and not row["total"]:
             c.execute("UPDATE orders SET total=? WHERE id=?", (ev["total"], oid))
         if ev.get("tracking") and not row["tracking"]:
@@ -87,6 +89,7 @@ def apply_event(c, ev, account="", manual=False, announce=True):
         if ev.get("date") and (not row["order_date"] or ev["status"] == "placed"):
             c.execute("UPDATE orders SET order_date=? WHERE id=?", (ev["date"], oid))
         _keep_money(c, oid, ev)
+        _keep_extras(c, oid, ev)
         old_items = db.rows(c, "SELECT * FROM order_items WHERE order_id=?", (oid,))
         priced_now = ev.get("items") and all(it.get("price") for it in ev["items"])
         if old_items and priced_now and not any(i["unit_price"] for i in old_items):
@@ -103,8 +106,30 @@ def apply_event(c, ev, account="", manual=False, announce=True):
         arsenal.link_order(c, oid)  # a new/updated order may be the proof a checkout was waiting for
     except Exception:
         pass
+    if row is None:
+        try:
+            from . import raffles
+            raffles.link_open(c)  # the confirmation for a raffle win
+        except Exception:
+            pass
     _to_inventory(c, oid)
     return outcome, oid
+
+
+def _keep_extras(c, oid, ev):
+    """Fill in what the email adds and the order doesn't have yet: product photo, ship-to address, Amazon Hub pickup details."""
+    row = c.execute("SELECT image, ship_to, delivery_detail FROM orders WHERE id=?", (oid,)).fetchone()
+    if ev.get("image") and not row["image"]:
+        c.execute("UPDATE orders SET image=? WHERE id=?", (ev["image"][:500], oid))
+    if ev.get("ship_to") and not row["ship_to"]:
+        c.execute("UPDATE orders SET ship_to=? WHERE id=?", (ev["ship_to"][:200], oid))
+    if ev.get("pickup"):
+        c.execute("UPDATE orders SET delivery_detail=? WHERE id=?", (ev["pickup"][:200], oid))
+
+
+def _hook_extras(c, oid, ev):
+    row = c.execute("SELECT image, ship_to FROM orders WHERE id=?", (oid,)).fetchone()
+    return {"_ship_to": row["ship_to"] or "", "_image": row["image"] or "", "_caught_up": bool(ev.get("caught_up"))}
 
 
 def apply_carrier(c, ce, announce=True):
@@ -150,7 +175,7 @@ def order_detail(c, oid):
         raise ValueError("That order no longer exists")
     d = dict(o)
     d["items"] = db.rows(c, "SELECT * FROM order_items WHERE order_id=? ORDER BY id", (oid,))
-    d["events"] = db.rows(c, "SELECT * FROM order_events WHERE order_id=? ORDER BY id", (oid,))
+    d["events"] = db.rows(c, "SELECT * FROM order_events WHERE order_id=? ORDER BY ts, id", (oid,))
     d["checkouts"] = db.rows(c, "SELECT id,product,store,bot,price,ts FROM checkouts WHERE link_order_id=? AND deleted_at IS NULL", (oid,))
     return d
 
@@ -362,3 +387,51 @@ def is_excepted(excs, sender, subject):
         if (e["kind"] == "sender" and v in s) or (e["kind"] == "domain" and (dom == v or dom.endswith("." + v) or v in dom)) or (e["kind"] == "subject" and v in sub):
             return True
     return False
+
+
+# ------------------------------------------------------------------ bulk edit / photo
+BULK_FIELDS = {"product": 200, "carrier": 40, "total": None, "eta": 10, "ship_to": 200, "account": 120}
+
+
+def bulk_edit(c, ids, d):
+    """Set the same fields on several orders at once. Only the fields given are changed."""
+    sets, args = [], []
+    for k, lim in BULK_FIELDS.items():
+        if k not in d or d[k] is None:
+            continue
+        v = d[k]
+        if k == "total":
+            s = str(v).replace("$", "").replace(",", "").strip()
+            try:
+                v = float(s) if s else None
+            except ValueError:
+                raise ValueError("Total must be a number")
+        else:
+            v = str(v).strip()[:lim]
+            if k == "eta" and v and not re.match(r"^\d{4}-\d{2}-\d{2}$", v):
+                raise ValueError("Estimated delivery must be a date")
+        sets.append(f"{k}=?")
+        args.append(v)
+    if not sets or not ids:
+        raise ValueError("Nothing to change")
+    for oid in ids:
+        _need(c, oid)
+        c.execute(f"UPDATE orders SET {', '.join(sets)}, updated_at=? WHERE id=?", (*args, db.now(), oid))
+        if "product" in d and d["product"] is not None:
+            items = db.rows(c, "SELECT id FROM order_items WHERE order_id=?", (oid,))
+            if len(items) == 1:
+                c.execute("UPDATE order_items SET name=? WHERE id=?", (str(d["product"]).strip()[:200], items[0]["id"]))
+        log_event(c, oid, c.execute("SELECT status FROM orders WHERE id=?", (oid,)).fetchone()[0], "Bulk edited: " + ", ".join(k for k in BULK_FIELDS if k in d and d[k] is not None))
+    c.commit()
+    return len(ids)
+
+
+def set_image(c, oid, url):
+    url = str(url or "").strip()
+    if url and not re.match(r"^(https://\S+|data:image/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+)$", url):
+        raise ValueError("Use an https:// image link or pick a picture file")
+    if len(url) > 1_500_000:
+        raise ValueError("That picture is too big (keep it under about 1 MB)")
+    _need(c, oid)
+    c.execute("UPDATE orders SET image=?, updated_at=? WHERE id=?", (url, db.now(), oid))
+    c.commit()

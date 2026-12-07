@@ -12,9 +12,9 @@ from .parsers import STATUS_LABEL
 
 EVENTS = [("placed", "Order placed"), ("shipped", "Shipped"), ("delayed", "Delayed"), ("out_for_delivery", "Out for delivery"), ("delivered", "Delivered"),
           ("cancelled", "Cancelled"), ("partially_cancelled", "Partially cancelled"), ("refunded", "Refunded"),
-          ("attention", "Needs attention"), ("checkout", "New checkout")]
+          ("attention", "Needs attention"), ("checkout", "New checkout"), ("raffle", "Raffle won"), ("on_the_move", "On the move")]
 COLORS = {"placed": 0x4C8DF6, "shipped": 0xF5A524, "out_for_delivery": 0xF5A524, "delayed": 0xF97316, "delivered": 0x34D399, "cancelled": 0xE5304F,
-          "partially_cancelled": 0xE5304F, "refunded": 0xA78BFA, "attention": 0xF5A524, "checkout": 0x34D399, "test": 0x8A8A99}
+          "partially_cancelled": 0xE5304F, "refunded": 0xA78BFA, "attention": 0xF5A524, "checkout": 0x34D399, "test": 0x8A8A99, "raffle": 0xC084FC, "on_the_move": 0xF5A524}
 
 
 def valid_webhook(url):
@@ -57,10 +57,12 @@ def save_webhook(c, d, wid=None):
         old = c.execute("SELECT url FROM webhooks WHERE id=?", (wid,)).fetchone()
         if not old:
             raise ValueError("That webhook no longer exists")
+        if "show_address" in d:
+            c.execute("UPDATE webhooks SET show_address=? WHERE id=?", (1 if d["show_address"] else 0, wid))
         c.execute("UPDATE webhooks SET name=?, url=?, events=?, enabled=? WHERE id=?",
                   (name, url or old["url"], json.dumps(ev), 1 if d.get("enabled", True) else 0, wid))
     else:
-        wid = c.execute("INSERT INTO webhooks(name,url,events,enabled) VALUES(?,?,?,?)", (name, url, json.dumps(ev), 1 if d.get("enabled", True) else 0)).lastrowid
+        wid = c.execute("INSERT INTO webhooks(name,url,events,enabled,show_address) VALUES(?,?,?,?,?)", (name, url, json.dumps(ev), 1 if d.get("enabled", True) else 0, 1 if d.get("show_address") else 0)).lastrowid
     c.commit()
     return wid
 
@@ -105,6 +107,8 @@ def toast(title, body):
 
 def notify(c, kind, title, body="", link="", dedupe=None, fields=None, push=True):
     """Record in the bell, toast it, and send it to every webhook subscribed to this kind of event."""
+    from .parsers import hide_codes
+    title, body = hide_codes(title), hide_codes(body)
     if dedupe:
         if c.execute("SELECT 1 FROM notifications WHERE dedupe=?", (dedupe,)).fetchone():
             return False
@@ -112,13 +116,26 @@ def notify(c, kind, title, body="", link="", dedupe=None, fields=None, push=True
     c.commit()
     if push:
         toast(title, body)
-        hooks = [w for w in list_webhooks(c) if w["enabled"] and kind in w["events"]]
+        rides = {"on_the_move": "shipped", "raffle": "placed"}  # new events are on for webhooks that already get the related one
+        hooks = [w for w in list_webhooks(c) if w["enabled"] and (kind in w["events"] or rides.get(kind) in w["events"])]
         if hooks:
-            emb = {"title": title[:250], "description": body[:1800], "color": COLORS.get(kind, 0x8A8A99), "footer": {"text": config.APP_NAME},
-                   "fields": [{"name": k, "value": str(v)[:200], "inline": True} for k, v in (fields or {}).items() if v not in (None, "")][:8]}
+            f = dict(fields or {})
+            addr, image, caught = f.pop("_ship_to", ""), f.pop("_image", ""), f.pop("_caught_up", False)
+
+            def emb_for(w):
+                ff = dict(f)
+                if addr:
+                    ff["Ships to"] = addr if w.get("show_address") else f"||{addr}||"
+                e = {"title": title[:250], "description": body[:1800], "color": COLORS.get(kind, 0x8A8A99),
+                     "footer": {"text": config.APP_NAME + (" · Caught up after Toolbox was offline" if caught else "")},
+                     "fields": [{"name": k, "value": str(v)[:200], "inline": k != "Ships to"} for k, v in ff.items() if v not in (None, "")][:9]}
+                if image and image.startswith("https://"):
+                    e["thumbnail"] = {"url": image}
+                return e
+
             def send():
                 for w in hooks:
-                    post_webhook(w["url"], {"username": config.APP_NAME, "embeds": [emb]})
+                    post_webhook(w["url"], {"username": config.APP_NAME, "embeds": [emb_for(w)]})
             threading.Thread(target=send, daemon=True).start()
     return True
 

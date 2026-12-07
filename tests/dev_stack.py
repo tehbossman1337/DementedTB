@@ -27,6 +27,8 @@ if os.environ.get("SEED", "1") == "1":
     arsenal.ingest_message(c, {"id": "1", "timestamp": "2026-11-05T15:00:00+00:00", "author": {"username": "valor"}, "embeds": [{"title": "Successful Checkout", "fields": [{"name": "Product", "value": "Pokémon TCG: Mega Evolution Elite Trainer Box"}, {"name": "Site", "value": "Pokémon Center"}, {"name": "Price", "value": "$131.38"}, {"name": "Order #", "value": "P0041360611"}]}]}, "c1")
     arsenal.ingest_message(c, {"id": "2", "timestamp": "2026-11-06T15:00:00+00:00", "author": {"username": "Shikari"}, "embeds": [{"title": "Checkout Success", "fields": [{"name": "Product", "value": "Prismatic Evolutions Booster Bundle"}, {"name": "Site", "value": "Target"}]}]}, "c1")
     notify.notify(c, "shipped", "Shipped: Target", "Prismatic Evolutions Booster Bundle", link="tracking", dedupe="seed1", push=False)
+    from dt import raffles
+    raffles.add(c, {"retailer": "Target", "product": "Phantasmal Flames Ultra Premium Collection", "deadline": time.strftime("%Y-%m-%d 23:59", time.localtime(time.time() + 86400 * 2))}, "<raf1>", "me@icloud.com", "You won the drawing!", announce=False)
 # a local stand-in for iCloud's mail server, so the Inbox page has real mail to show
 if os.environ.get("SEED", "1") == "1":
     now = time.time()

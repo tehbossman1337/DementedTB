@@ -1,4 +1,5 @@
 """Email accounts (any IMAP provider), syncing, the live watcher and .eml import. Mail is only ever read (BODY.PEEK)."""
+import html
 import email
 import imaplib
 import re
@@ -28,9 +29,9 @@ DOMAINS = {"icloud.com": "icloud", "me.com": "icloud", "mac.com": "icloud", "gma
            "fastmail.com": "fastmail", "fastmail.fm": "fastmail"}
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 SKIP_FOLDERS = re.compile(r"(^|/)(drafts?|trash|deleted (messages|items)|junk|spam|sent( mail| items| messages)?|outbox|archive/trash)$|\[gmail\]/(drafts|trash|spam|sent mail|important|starred)", re.I)
-ORDER_WORDS = re.compile(r"order|ship|deliver|cancel|receipt|confirm|tracking|pick ?up|purchase|package|parcel|refund|invoice|payment|thank(s| you)|pre-?order|arriv|on (its|the) way|out for|expected|delay|label", re.I)
+ORDER_WORDS = re.compile(r"order|won|winner|selected|invit|drawing|raffle|ship|deliver|cancel|receipt|confirm|tracking|pick ?up|purchase|package|parcel|refund|invoice|payment|thank(s| you)|pre-?order|arriv|on (its|the) way|out for|expected|delay|label", re.I)
 RETAIL_SENDER = re.compile("|".join(re.escape(d) for ds in parsers.RETAILERS.values() for d in ds), re.I)
-PARSER_VERSION = 5  # bump when the order reader gets better: mail it skipped before is read again once
+PARSER_VERSION = 6  # bump when the order reader gets better: mail it skipped before is read again once
 
 
 def maybe_reparse():
@@ -254,11 +255,59 @@ def body_text(msg):
     return plain or htext
 
 
+def _html_of(msg):
+    for p in msg.walk():
+        if p.get_content_type() == "text/html":
+            try:
+                return p.get_content()
+            except Exception:
+                return (p.get_payload(decode=True) or b"").decode("utf-8", "replace")
+    return ""
+
+
+def product_image(msg, names=()):
+    """The product photo in an order email: a Shopify product image, else a picture whose alt text names an ordered item. '' if none."""
+    h = _html_of(msg)
+    if not h:
+        return ""
+    imgs = re.findall(r"<img\b[^>]*>", h, re.I)
+    def attr(tag, a):
+        m = re.search(a + r"\s*=\s*([\"'])(.*?)\1", tag, re.I | re.S)
+        return html.unescape(m.group(2)).strip() if m else ""
+    words = [set(re.findall(r"[a-z0-9]{4,}", n.lower())) for n in names if n]
+    for tag in imgs:
+        src = attr(tag, "src")
+        if not src.startswith("https://"):
+            continue
+        w = attr(tag, "width")
+        if w.isdigit() and int(w) < 40:
+            continue  # tracking pixels, icons
+        if re.search(r"cdn\.shopify\.com/.*?/(products|files)/", src) and not re.search(r"logo|icon|banner|social", src, re.I):
+            return src
+        alt = attr(tag, "alt").lower()
+        if alt and any(len(ws & set(re.findall(r"[a-z0-9]{4,}", alt))) >= 2 for ws in words):
+            return src
+    return ""
+
+
 def recipient(msg, mailbox):
     """The address the mail was sent to (Hide-My-Email aliases show up here) - that's the 'Account' of the order."""
     addrs = [a.lower() for _, a in getaddresses(msg.get_all("To", []) + msg.get_all("Delivered-To", []) + msg.get_all("X-Original-To", [])) if a]
     mine = [a for a in addrs if a != mailbox.lower()]
     return (addrs[0] if addrs and not mine else (mine[0] if mine else mailbox)).lower()
+
+
+STARTED = time.time()
+
+
+def _caught_up(msg):
+    """Seconds between the email arriving and now, if it arrived while Toolbox was closed (before this run started); else 0."""
+    from email.utils import parsedate_to_datetime
+    try:
+        t = parsedate_to_datetime(msg.get("Date")).timestamp()
+    except Exception:
+        return 0
+    return time.time() - t if t < STARTED - 120 else 0
 
 
 def process_message(c, mid, msg, mailbox, excs, own, announce=True):
@@ -281,7 +330,23 @@ def process_message(c, mid, msg, mailbox, excs, own, announce=True):
                 c.execute("INSERT OR REPLACE INTO processed VALUES(?,?,?,?,?)", (mid, mailbox, ce["carrier"], res, db.now()))
                 return "order"
         ev = parsers.universal(sender, subject, body, msg.get("Date"))  # stores without a built-in reader (Shopify and similar)
+    if not ev:
+        rf = parsers.raffle(sender, subject, body, msg.get("Date"))
+        if rf:
+            from . import raffles
+            raffles.add(c, rf, mid, recipient(msg, mailbox), subject, announce=announce)
+            c.execute("INSERT OR REPLACE INTO processed VALUES(?,?,?,?,?)", (mid, mailbox, rf["retailer"], "raffle won", db.now()))
+            return "raffle"
     if ev:
+        try:
+            ev.setdefault("image", product_image(msg, [i["name"] for i in ev.get("items") or []]))
+        except Exception:
+            pass
+        caught = _caught_up(msg)
+        if caught and announce:
+            ev["caught_up"] = True
+            if caught > 7 * 86400 and ev["status"] in ("delivered", "cancelled", "refunded"):
+                announce = False  # old news: only alert while the order is still in progress
         outcome, oid = orders.apply_event(c, ev, account=recipient(msg, mailbox), announce=announce)
         c.execute("INSERT OR REPLACE INTO processed VALUES(?,?,?,?,?)", (mid, mailbox, ev["retailer"], outcome, db.now()))
         c.execute("UPDATE attention SET resolved=1 WHERE message_id=? AND resolved=0", (mid,))  # it was waiting before the reader learned this format

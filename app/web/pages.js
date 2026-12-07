@@ -4,7 +4,7 @@ const pill = (st, label) => `<span class="pill ${st}"><i></i>${esc(label)}</span
 const pbadge = (o) => o.image ? `<div class="pb"><img src="${esc(o.image)}"></div>` : `<div class="pb" style="background:${o.color || '#8a8a99'}">${esc((o.retailer || '?')[0])}</div>`;
 
 /* ================================================================ Tracking */
-const COLS = [['product', 'Product', 1], ['order', 'Order #', 1], ['price', 'Price', 1], ['account', 'Account', 1], ['retailer', 'Retailer', 1], ['status', 'Status', 1], ['date', 'Date', 0], ['tracking', 'Tracking', 0], ['qty', 'Qty', 0]];
+const COLS = [['photo', 'Photo', 0], ['product', 'Product', 1], ['order', 'Order #', 1], ['price', 'Price', 1], ['account', 'Account', 1], ['retailer', 'Retailer', 1], ['status', 'Status', 1], ['date', 'Date', 0], ['tracking', 'Tracking', 0], ['qty', 'Qty', 0]];
 const TR = { q: '', retailer: '', range: 'all', status: 'all', sort: store.get('tr.sort', { col: 'date', dir: -1 }), sel: new Set(), cols: store.get('tr.cols', Object.fromEntries(COLS.map(c => [c[0], !!c[2]]))), data: null };
 
 async function loadTracking() {  // reuses the last copy when the server says nothing changed
@@ -14,6 +14,7 @@ async function loadTracking() {  // reuses the last copy when the server says no
 }
 PAGES.tracking = async function (v) {
   const T = S.tok;
+  if (TR.sortBy == null) { try { TR.sortBy = (await api('/api/prefs'))['tracker.sort'] || 'date'; } catch (x) { TR.sortBy = 'date'; } }
   await loadTracking();
   if (T !== S.tok) return;
   const d = TR.data, ov = d.overview;
@@ -41,13 +42,16 @@ PAGES.tracking = async function (v) {
      <div class="chips" id="trange">${[['all', 'All'], ['7', '7 days'], ['30', '30 days'], ['90', '90 days']].map(([k, l]) => `<button data-r="${k}" class="${TR.range === k ? 'on' : ''}">${l}</button>`).join('')}</div>
    </div>
    <div class="chips" id="tstat" style="margin-bottom:18px">${[['all', 'All'], ['placed', 'Placed'], ['shipped', 'Shipped'], ['delayed', 'Delayed'], ['out_for_delivery', 'Out for delivery'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled'], ['partially_cancelled', 'Partially cancelled'], ['refunded', 'Refunded']].map(([k, l]) => `<button data-s="${k}" class="${TR.status === k ? 'on' : ''}">${l}</button>`).join('')}</div>
-   <div class="card"><div class="hd"><h3>Recent orders</h3><div class="r"><button class="btn sm" id="tcols">Columns</button><button class="btn sm" id="tadd">Add order</button></div></div>
+   <div class="card"><div class="hd"><h3>Recent orders</h3><div class="r"><button class="btn sm" id="tsort" aria-haspopup="menu">Sort: ${TR.sortBy === 'updated' ? 'Latest update' : 'Order date'}</button><button class="btn sm" id="tcols">Columns</button><button class="btn sm" id="tadd">Add order</button></div></div>
      <div id="tbulk"></div><div class="tbl-wrap" id="ttable"></div></div></div>`;
   let tqt; $('#tq').oninput = e => { TR.q = e.target.value; clearTimeout(tqt); tqt = setTimeout(drawOrders, 120); };
   $('#tret').onchange = e => { TR.retailer = e.target.value; drawOrders(); };
   $('#trange').onclick = e => { const b = e.target.closest('[data-r]'); if (!b) return; TR.range = b.dataset.r; $$('#trange button').forEach(x => x.classList.toggle('on', x === b)); drawOrders(); };
   $('#tstat').onclick = e => { const b = e.target.closest('[data-s]'); if (!b) return; TR.status = b.dataset.s; $$('#tstat button').forEach(x => x.classList.toggle('on', x === b)); drawOrders(); };
   $('#tadd').onclick = () => orderForm();
+  $('#tsort').onclick = e => menu(e, [['date', 'Order date'], ['updated', 'Latest status update']].map(([k, l]) => ({ label: (TR.sortBy === k ? '✓  ' : '      ') + l, fn: () => {
+    TR.sortBy = k; TR.sort = { col: 'date', dir: -1 }; store.set('tr.sort', TR.sort); api('/api/prefs', { 'tracker.sort': k }).catch(() => {});
+    $('#tsort').textContent = 'Sort: ' + (k === 'updated' ? 'Latest update' : 'Order date'); drawOrders(); } })));
   $('#tcols').onclick = e => menu(e, COLS.map(c => ({ label: (TR.cols[c[0]] ? '✓  ' : '      ') + c[1], fn: () => { TR.cols[c[0]] = !TR.cols[c[0]]; if (!Object.values(TR.cols).some(Boolean)) TR.cols.product = true; store.set('tr.cols', TR.cols); drawOrders(); setTimeout(() => $('#tcols') && $('#tcols').click(), 0); } })));
   drawOrders();
 };
@@ -58,7 +62,8 @@ function filteredOrders() {
   if (TR.retailer) o = o.filter(x => x.retailer === TR.retailer);
   if (TR.status !== 'all') o = o.filter(x => x.status === TR.status);
   if (TR.range !== 'all') { const cut = new Date(Date.now() - TR.range * 864e5).toISOString().slice(0, 10); o = o.filter(x => (x.order_date || '') >= cut); }
-  const k = { product: x => x.product || '', order: x => x.order_number, price: x => x.total ?? -1, account: x => x.account || '', retailer: x => x.retailer, status: x => STATUS_ORDER.indexOf(x.status), date: x => x.order_date || '', tracking: x => x.tracking || '', qty: x => x.qty }[TR.sort.col];
+  if (TR.sort.col === 'date' && TR.sortBy === 'updated') { const u = x => x.updated_at || x.created_at || ''; return [...o].sort((a, b) => (u(a) > u(b) ? 1 : u(a) < u(b) ? -1 : 0) * TR.sort.dir); }
+  const k = { photo: x => x.image ? 0 : 1, product: x => x.product || '', order: x => x.order_number, price: x => x.total ?? -1, account: x => x.account || '', retailer: x => x.retailer, status: x => STATUS_ORDER.indexOf(x.status), date: x => x.order_date || '', tracking: x => x.tracking || '', qty: x => x.qty }[TR.sort.col];
   return [...o].sort((a, b) => (k(a) > k(b) ? 1 : k(a) < k(b) ? -1 : 0) * TR.sort.dir);
 }
 
@@ -68,18 +73,21 @@ function drawOrders() {
   const rows = all.slice(0, TR.limit || 150); const cols = COLS.filter(c => TR.cols[c[0]]);
   const sel = TR.sel; for (const id of [...sel]) if (!TR.data.orders.some(o => o.id === id)) sel.delete(id);
   const cell = (c, o) => ({
-    product: `<td class="p"><div class="pcell">${pbadge(o)}<span>${esc(o.product || '(no product)')}</span></div></td>`, order: `<td class="mono">${esc(o.order_number)}</td>`,
+    photo: `<td><button class="photo-btn" data-photo="${o.id}" title="Add or change the photo" aria-label="Change photo">${pbadge(o)}</button></td>`,
+    product: `<td class="p"><div class="pcell">${TR.cols.photo ? '' : pbadge(o)}<span>${esc(o.product || '(no product)')}</span></div></td>`, order: `<td class="mono">${esc(o.order_number)}</td>`,
     price: `<td style="font-weight:600">${money(o.total)}</td>`, account: `<td class="mono">${esc(o.account || '—')}</td>`, retailer: `<td>${esc(o.retailer)}</td>`,
     status: `<td>${pill(o.status, o.status_label)}</td>`, date: `<td>${fdate(o.order_date)}</td>`, tracking: `<td class="mono">${trackLink(o)}</td>`, qty: `<td>${o.qty}</td>`
   }[c[0]]);
   $('#ttable').innerHTML = rows.length ? `<table class="t"><thead><tr><th style="width:34px"><input type="checkbox" class="ck" id="tall" ${rows.length && all.every(o => sel.has(o.id)) ? 'checked' : ''}></th>${cols.map(c => `<th data-c="${c[0]}">${c[1]}<span class="ar">${TR.sort.col === c[0] ? (TR.sort.dir > 0 ? '▲' : '▼') : '⇅'}</span></th>`).join('')}</tr></thead>
     <tbody>${rows.map(o => `<tr data-id="${o.id}" class="${sel.has(o.id) ? 'sel' : ''}"><td><input type="checkbox" class="ck" ${sel.has(o.id) ? 'checked' : ''}></td>${cols.map(c => cell(c, o)).join('')}</tr>`).join('')}</tbody></table>${all.length > rows.length ? `<div style="text-align:center;padding:14px"><button class="btn sm" id="tmore">Show more (${all.length - rows.length} more)</button></div>` : ''}`
-    : `<div class="empty" style="margin:8px 0"><b>${TR.data.orders.length ? 'No orders match these filters' : 'No orders yet'}</b>${TR.data.orders.length ? 'Try a different search or filter.' : 'Connect an email account and orders appear here on their own — or add one by hand.'}
+    : `<div class="empty" style="margin:8px 0"><b>${TR.data.orders.length ? 'No orders match these filters' : 'No orders yet'}</b>${TR.data.orders.length ? `You have ${TR.data.orders.length} order${TR.data.orders.length === 1 ? '' : 's'}, but none match ${activeFilters().join(' + ')}.<br><button class="btn" id="eclr">Clear filters</button>` : 'Connect an email account and orders appear here on their own — or add one by hand.'}
       ${TR.data.orders.length ? '' : '<br><button class="btn p" id="egoto">Connect email</button>'}</div>`;
   const g = $('#egoto'); if (g) g.onclick = () => go('email');
-  $('#tbulk').innerHTML = sel.size ? `<div class="bulk"><b>${sel.size} selected</b><button class="btn sm" id="bst">Set status…</button><button class="btn sm danger" id="bdel">Delete</button><button class="btn sm ghost" id="bclr">Clear</button></div>` : '';
+  const ec = $('#eclr'); if (ec) ec.onclick = () => { Object.assign(TR, { q: '', retailer: '', status: 'all', range: 'all' }); refreshPage(); };
+  $('#tbulk').innerHTML = sel.size ? `<div class="bulk"><b>${sel.size} selected</b><button class="btn sm" id="bst">Set status…</button><button class="btn sm" id="bedit">Edit…</button><button class="btn sm danger" id="bdel">Delete</button><button class="btn sm ghost" id="bclr">Clear</button></div>` : '';
   if (sel.size) {
     $('#bclr').onclick = () => { sel.clear(); drawOrders(); };
+    $('#bedit').onclick = () => bulkForm([...sel]);
     $('#bst').onclick = e => menu(e, STATUS_ORDER.map(s => ({ label: TR.data.statuses[s], fn: async () => { await act(() => api('/api/orders/status', { ids: [...sel], status: s }), 'Updated'); sel.clear(); refreshPage(); } })));
     $('#bdel').onclick = async () => { if (await confirmBox(`Delete ${sel.size} order${sel.size > 1 ? 's' : ''}?`, 'They stay hidden even if their emails are scanned again. You can restore them in Settings → Deleted orders.', 'Delete', true)) { await act(() => api('/api/orders/delete', { ids: [...sel] })); sel.clear(); refreshPage(); } };
   }
@@ -91,8 +99,53 @@ function drawOrders() {
     const tr = e.target.closest('tr'); if (!tr) return;
     const id = +tr.dataset.id;
     if (e.target.classList.contains('ck')) { e.target.checked ? sel.add(id) : sel.delete(id); drawOrders(); return; }
+    if (e.target.closest('[data-photo]')) { photoForm(TR.data.orders.find(o => o.id === id)); return; }
     orderDrawer(id);
   };
+}
+
+function activeFilters() {
+  const f = [];
+  if (TR.q) f.push(`“${TR.q}”`);
+  if (TR.retailer) f.push(TR.retailer);
+  if (TR.status !== 'all') f.push(TR.data.statuses[TR.status] || TR.status);
+  if (TR.range !== 'all') f.push(`the last ${TR.range} days`);
+  return f.length ? f : ['these filters'];
+}
+
+function bulkForm(ids) {
+  const F = [['product', 'Item name', 'text', 'Leave blank to keep each order\'s own'], ['carrier', 'Carrier', 'text', 'UPS, FedEx, USPS…'], ['total', 'Total ($)', 'text', ''], ['eta', 'Estimated delivery', 'date', ''], ['ship_to', 'Ship-to address', 'text', ''], ['account', 'Account (email)', 'text', '']];
+  modal(`<h2>Edit ${ids.length} order${ids.length > 1 ? 's' : ''}</h2><p>Tick the fields to change. Everything else stays as it is on each order.</p>
+    ${F.map(([k, l, t, ph]) => `<div class="fld bulkf"><label class="tog"><input type="checkbox" class="ck" data-on="${k}">${l}</label><input class="inp" data-f="${k}" type="${t}" placeholder="${esc(ph)}" disabled></div>`).join('')}
+    <div class="err hidden" id="berr"></div><div class="mfoot"><button class="btn" data-close>Cancel</button><button class="btn p" id="bsv">Save</button></div>`, {
+    onMount: m => {
+      $$('[data-on]', m).forEach(c => c.onchange = () => { const i = $(`[data-f="${c.dataset.on}"]`, m); i.disabled = !c.checked; if (c.checked) i.focus(); });
+      $('#bsv', m).onclick = async () => {
+        const fields = {}; $$('[data-on]', m).filter(c => c.checked).forEach(c => fields[c.dataset.on] = $(`[data-f="${c.dataset.on}"]`, m).value);
+        if (!Object.keys(fields).length) { $('#berr', m).textContent = 'Tick at least one field'; $('#berr', m).classList.remove('hidden'); return; }
+        try { await api('/api/orders/bulk', { ids, fields }); closeModal(); TR.sel.clear(); toast('Updated ' + ids.length + ' order' + (ids.length > 1 ? 's' : '')); refreshPage(); }
+        catch (x) { $('#berr', m).textContent = x.message; $('#berr', m).classList.remove('hidden'); }
+      };
+    }
+  });
+}
+
+function photoForm(o) {
+  if (!o) return;
+  modal(`<h2>Product photo</h2><p>${esc(o.product || 'Order ' + o.order_number)}</p>
+    <div class="row" style="gap:14px;margin:6px 0 14px"><div class="pb big" id="ppv">${o.image ? `<img src="${esc(o.image)}" alt="">` : esc((o.retailer || '?')[0])}</div><div class="note">Shopify, Jellycat and other stores that put a product picture in their emails fill this in on their own. Otherwise the store's badge is shown.</div></div>
+    <div class="fld"><label class="f">Image link</label><input class="inp" id="pu" placeholder="https://…" value="${o.image && o.image.startsWith('https://') ? esc(o.image) : ''}"></div>
+    <div class="fld"><label class="f">Or pick a picture</label><input type="file" id="pf" accept="image/png,image/jpeg,image/webp,image/gif" class="inp"></div>
+    <div class="err hidden" id="perr"></div><div class="mfoot">${o.image ? '<button class="btn ghost" id="prm" style="margin-right:auto">Remove photo</button>' : ''}<button class="btn" data-close>Cancel</button><button class="btn p" id="psv">Save</button></div>`, {
+    onMount: m => {
+      let data = null;
+      const err = t => { $('#perr', m).textContent = t; $('#perr', m).classList.remove('hidden'); };
+      $('#pf', m).onchange = e => { const f = e.target.files[0]; if (!f) return; if (f.size > 1e6) return err('That picture is too big (keep it under about 1 MB)'); const r = new FileReader(); r.onload = () => { data = r.result; $('#ppv', m).innerHTML = `<img src="${data}" alt="">`; }; r.readAsDataURL(f); };
+      const save = async url => { try { await api('/api/orders/image', { id: o.id, url }); closeModal(); toast('Photo saved'); refreshPage(); } catch (x) { err(x.message); } };
+      $('#psv', m).onclick = () => save(data || $('#pu', m).value.trim());
+      const rm = $('#prm', m); if (rm) rm.onclick = () => save('');
+    }
+  });
 }
 
 function orderForm(o) {
@@ -118,15 +171,17 @@ async function orderDrawer(id) {
   const o = await act(() => api('/api/orders/detail?id=' + id)); if (!o) return;
   const full = TR.data.orders.find(x => x.id === id) || o;
   openDrawer(`<div class="row"><h2 style="margin:0;flex:1">Order ${esc(o.order_number)}</h2><button class="iconbtn" data-dclose>${icon('x', 18)}</button></div>
-    <div class="row" style="margin:14px 0">${pbadge(full)}<div><b>${esc(o.retailer)}</b><div class="muted small">${esc(o.product || 'No product read')}</div></div><span style="margin-left:auto">${pill(o.status, TR.data.statuses[o.status])}</span></div>
+    <div class="row" style="margin:14px 0"><button class="photo-btn" id="d-photo" title="Add or change the photo" aria-label="Change photo">${pbadge(full)}</button><div><b>${esc(o.retailer)}</b><div class="muted small">${esc(o.product || 'No product read')}</div></div><span style="margin-left:auto">${pill(o.status, TR.data.statuses[o.status])}</span></div>
     <div class="kv"><span>Total</span><span>${money(o.total)}${o.subtotal != null || o.tax != null || o.shipping != null ? `<span class="muted small" style="display:block">${[o.subtotal != null && 'items ' + money(o.subtotal), o.tax != null && 'tax ' + money(o.tax), o.shipping != null && (o.shipping ? 'shipping ' + money(o.shipping) : 'free shipping')].filter(Boolean).join(' · ')}</span>` : ''}</span><span>Ordered</span><span>${fdate(o.order_date)}</span><span>Account</span><span class="mono">${esc(o.account || '—')}</span>
-      <span>Tracking</span><span class="mono">${trackLink(o)} ${o.carrier ? `<span class="muted">· ${esc(o.carrier)}</span>` : ''}</span>${o.delivery_detail ? `<span>Carrier says</span><span>${esc(o.delivery_detail)}</span>` : ''}${o.eta ? `<span>Expected</span><span>${esc(o.eta)}</span>` : ''}
+      <span>Tracking</span><span class="mono">${trackLink(o)} ${o.carrier ? `<span class="muted">· ${esc(o.carrier)}</span>` : ''}</span>${o.delivery_detail ? `<span>Carrier says</span><span>${esc(o.delivery_detail)}</span>` : ''}${o.eta ? `<span>Expected</span><span>${esc(o.eta)}</span>` : ''}${o.last_scan || o.track_checked ? `<span>Carrier checks</span><span class="small">${o.last_scan ? 'Last scan ' + fdt(o.last_scan) : 'No scans yet'}${o.track_checked ? ' · checked ' + fdt(o.track_checked) : ''}</span>` : ''}
+      ${o.ship_to ? `<span>Ships to</span><span>${esc(o.ship_to)}</span>` : ''}
       <span>Source</span><span>${o.source === 'manual' ? 'Added by hand' : 'Email'}</span></div>
     ${o.items.length ? `<div class="cardt" style="margin-top:20px">Items</div>${o.items.map(i => `<div class="row" style="padding:7px 0;border-bottom:1px solid var(--line)"><span style="flex:1">${esc(i.name)}</span><span class="muted">×${i.qty}</span><span>${money(i.unit_price)}</span></div>`).join('')}` : ''}
     ${o.checkouts.length ? `<div class="cardt" style="margin-top:20px">Linked checkouts</div>${o.checkouts.map(c => `<div class="row small" style="padding:5px 0"><span style="flex:1">${esc(c.product)}</span><span class="muted">${esc(c.bot || c.store)}</span></div>`).join('')}` : ''}
-    <div class="cardt" style="margin-top:22px">History</div><div class="tl">${o.events.map(e => `<div><b>${esc(TR.data.statuses[e.status] || e.status)}</b> <span class="muted small">${fdt(e.ts)} · ${esc(e.note)}</span></div>`).join('')}</div>
+    <div class="cardt" style="margin-top:22px">History</div><div class="tl">${o.events.map(e => `<div><b>${esc(e.status === 'raffle' ? 'Raffle won' : TR.data.statuses[e.status] || e.status)}</b> <span class="muted small">${fdt(e.ts)} · ${esc(e.note)}</span></div>`).join('')}</div>
     <div class="divider"></div><div class="row wrap"><button class="btn" id="d-edit">Edit</button><button class="btn" id="d-move">Move retailer</button><button class="btn" id="d-merge">Merge into…</button><button class="btn danger" id="d-del">Delete</button></div>`, d => {
     $('#d-edit', d).onclick = () => orderForm(o);
+    $('#d-photo', d).onclick = () => photoForm(full);
     $('#d-del', d).onclick = async () => { if (await confirmBox('Delete this order?', 'It stays hidden even if its emails are scanned again. Restore it any time in Settings → Deleted orders.', 'Delete', true)) { await act(() => api('/api/orders/delete', { ids: [o.id] })); closeDrawer(); refreshPage(); } };
     $('#d-move', d).onclick = () => modal(`<h2>Move to another retailer</h2><p>Use this when an order was filed under the wrong store.</p><div class="fld"><input class="inp" id="mr" list="rl2" value="${esc(o.retailer)}"><datalist id="rl2">${TR.data.retailers.map(r => `<option>${esc(r)}`).join('')}</datalist></div><div class="mfoot"><button class="btn" data-close>Cancel</button><button class="btn p" id="mgo">Move</button></div>`,
       { onMount: m => $('#mgo', m).onclick = async () => { if (await act(() => api('/api/orders/move', { id: o.id, retailer: $('#mr', m).value }), 'Moved')) { closeModal(); closeDrawer(); refreshPage(); } } });
@@ -282,8 +337,9 @@ PAGES.webhooks = async function (v) {
     <div class="fld"><label class="f">Name</label><input class="inp" id="wn" placeholder="Orders channel" value="${esc(w ? w.name : '')}"></div>
     <div class="fld"><label class="f">Webhook URL</label><input class="inp" id="wu" placeholder="${w ? 'Saved — leave blank to keep' : 'https://discord.com/api/webhooks/…'}"></div>
     <div class="fld"><label class="f">Send these events</label><div class="col2">${d.events.map(e => `<label class="tog" style="margin:5px 0"><input type="checkbox" class="ck we" value="${e.id}" ${(w ? w.events.includes(e.id) : ['shipped', 'delivered', 'cancelled'].includes(e.id)) ? 'checked' : ''}>${esc(e.label)}</label>`).join('')}</div></div>
+    <label class="tog" style="margin:4px 0 2px"><input type="checkbox" class="ck" id="wsa" ${w && w.show_address ? 'checked' : ''}>Show the ship-to address openly</label><div class="note" style="margin:0 0 10px 26px">Off: the address is posted behind a Discord spoiler, so it only shows when someone clicks it.</div>
     <div class="err hidden" id="werr"></div><div class="mfoot"><button class="btn" data-close>Cancel</button><button class="btn p" id="wsv">Save</button></div>`, {
-    onMount: m => $('#wsv', m).onclick = async () => { try { await api('/api/webhooks/save', { id: w && w.id, name: $('#wn', m).value, url: $('#wu', m).value, events: $$('.we', m).filter(x => x.checked).map(x => x.value), enabled: w ? w.enabled : true }); closeModal(); toast('Saved'); refreshPage(); } catch (x) { $('#werr', m).textContent = x.message; $('#werr', m).classList.remove('hidden'); } }
+    onMount: m => $('#wsv', m).onclick = async () => { try { await api('/api/webhooks/save', { id: w && w.id, name: $('#wn', m).value, url: $('#wu', m).value, events: $$('.we', m).filter(x => x.checked).map(x => x.value), enabled: w ? w.enabled : true, show_address: $('#wsa', m).checked }); closeModal(); toast('Saved'); refreshPage(); } catch (x) { $('#werr', m).textContent = x.message; $('#werr', m).classList.remove('hidden'); } }
   });
   $('#w-add').onclick = () => form();
   $$('.card[data-id]', v).forEach(c => c.onclick = async e => {
@@ -320,4 +376,34 @@ PAGES.stick = async function (v) {
     ${table('By retailer', d.retailers, 'retailers', 'No orders in this period.')}</div>`;
   $('#sr-d').onclick = e => { const b = e.target.closest('[data-d]'); if (!b) return; SR.days = b.dataset.d; refreshPage(); };
   $('#sr-r').onchange = e => { SR.retailer = e.target.value; refreshPage(); };
+};
+
+/* ================================================================ Raffles */
+PAGES.raffles = async function (v) {
+  const T = S.tok;
+  const [d] = await Promise.all([api('/api/raffles'), TR.data ? null : loadTracking()]);
+  if (T !== S.tok) return;
+  const rows = d.raffles;
+  const card = r => `<div class="card raf ${r.order_id ? 'won' : ''} ${r.expired ? 'late' : ''}" data-id="${r.id}">
+    <div class="pb" style="background:${(TR.data.colors || {})[r.retailer] || '#8a8a99'}">${esc(r.retailer[0])}</div>
+    <div style="flex:1;min-width:0"><div style="font-weight:600">${esc(r.product || r.subject || 'Raffle win')}</div>
+      <div class="muted small">${esc(r.retailer)}${r.account ? ' · <span class="mono">' + esc(r.account) + '</span>' : ''} · won ${fdt(r.won_at)}</div></div>
+    ${r.order_id ? `<span class="pill delivered"><i></i>Ordered${r.order ? ' · ' + esc(r.order.order_number) : ''}</span><button class="btn sm" data-a="open">Open order</button>`
+      : `<div class="when small">${r.deadline ? (r.expired ? 'Expired ' : 'Buy by ') + esc(r.deadline_nice) : 'No deadline in the email'}</div><button class="btn sm" data-a="link">Link to order…</button>`}
+    <button class="iconbtn" data-a="rm" title="Remove" aria-label="Remove">${icon('x', 16)}</button></div>`;
+  v.innerHTML = `<div class="page"><div class="ph"><div><h1>Raffles</h1><p>Target and Pokémon Center drawing wins and invitations to buy. You get an alert when one arrives, and it is tied to the order once the confirmation email shows up in the same account.</p></div></div>
+    ${rows.length ? rows.map(card).join('') : '<div class="empty"><b>No raffle wins yet</b>When an email says you won a drawing or were invited to buy, it shows up here with its deadline. The last 30 days of mail are checked once.</div>'}</div>`;
+  $$('.raf', v).forEach(el => el.onclick = async e => {
+    const k = e.target.closest('[data-a]'); if (!k) return; const r = rows.find(x => x.id == el.dataset.id);
+    if (k.dataset.a === 'open') orderDrawer(r.order_id);
+    if (k.dataset.a === 'rm' && await confirmBox('Remove this raffle?', 'It is only removed from this list.', 'Remove', true)) { await act(() => api('/api/raffles/dismiss', { id: r.id })); refreshPage(); }
+    if (k.dataset.a === 'link') {
+      const cands = TR.data.orders.filter(o => o.retailer === r.retailer).slice(0, 200);
+      modal(`<h2>Link to an order</h2><p>Pick the ${esc(r.retailer)} order you placed for this win. “Raffle won” becomes the first step in its history.</p>
+        ${cands.length ? `<div class="fld"><select class="sel" id="rl">${cands.map(o => `<option value="${o.id}">${esc(o.order_number)} · ${esc(o.product || '')} · ${fdate(o.order_date)}</option>`).join('')}</select></div>` : '<div class="note">No orders from this store yet.</div>'}
+        <div class="mfoot"><button class="btn" data-close>Cancel</button>${cands.length ? '<button class="btn p" id="rgo">Link</button>' : ''}</div>`, {
+        onMount: m => { const g = $('#rgo', m); if (g) g.onclick = async () => { if (await act(() => api('/api/raffles/link', { id: r.id, order_id: +$('#rl', m).value }), 'Linked')) { closeModal(); refreshPage(); } }; }
+      });
+    }
+  });
 };

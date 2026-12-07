@@ -30,7 +30,7 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 SKIP_FOLDERS = re.compile(r"(^|/)(drafts?|trash|deleted (messages|items)|junk|spam|sent( mail| items| messages)?|outbox|archive/trash)$|\[gmail\]/(drafts|trash|spam|sent mail|important|starred)", re.I)
 ORDER_WORDS = re.compile(r"order|ship|deliver|cancel|receipt|confirm|tracking|pick ?up|purchase|package|parcel|refund|invoice|payment|thank(s| you)|pre-?order|arriv|on (its|the) way|out for|expected|delay|label", re.I)
 RETAIL_SENDER = re.compile("|".join(re.escape(d) for ds in parsers.RETAILERS.values() for d in ds), re.I)
-PARSER_VERSION = 4  # bump when the order reader gets better: mail it skipped before is read again once
+PARSER_VERSION = 5  # bump when the order reader gets better: mail it skipped before is read again once
 
 
 def maybe_reparse():
@@ -273,6 +273,14 @@ def process_message(c, mid, msg, mailbox, excs, own, announce=True):
     ev, why = parsers.parse_email(sender, subject, body, msg.get("Date"), extra=extra, default=forced)
     if ev and forced:
         ev["retailer"] = forced  # your rule wins over the app's guess
+    if not ev and why == "unknown retailer":
+        ce = parsers.carrier_event(sender, subject, body)  # a UPS/FedEx/USPS/DoorDash email about a package we already track
+        if ce:
+            res = orders.apply_carrier(c, ce, announce=announce)
+            if res:
+                c.execute("INSERT OR REPLACE INTO processed VALUES(?,?,?,?,?)", (mid, mailbox, ce["carrier"], res, db.now()))
+                return "order"
+        ev = parsers.universal(sender, subject, body, msg.get("Date"))  # stores without a built-in reader (Shopify and similar)
     if ev:
         outcome, oid = orders.apply_event(c, ev, account=recipient(msg, mailbox), announce=announce)
         c.execute("INSERT OR REPLACE INTO processed VALUES(?,?,?,?,?)", (mid, mailbox, ev["retailer"], outcome, db.now()))
@@ -291,23 +299,44 @@ def process_message(c, mid, msg, mailbox, excs, own, announce=True):
     return "skipped"
 
 
+JUNK = re.compile(r"(^|/)(junk|spam|bulk mail)$|\[gmail\]/spam", re.I)
+
+
+def _scan_junk():
+    try:
+        c = db.connect()
+        try:
+            return db.get(c, "mail.scan_junk", "0") == "1"
+        finally:
+            c.close()
+    except Exception:
+        return False
+
+
+def _skip(name, junk_ok):
+    if junk_ok and JUNK.search(name):
+        return False
+    return bool(SKIP_FOLDERS.search(name))
+
+
 def _folders(M, acct):
     typ, data = M.list()
     names = []
+    junk_ok = _scan_junk()
     for raw in data or []:
         if isinstance(raw, tuple):  # a name sent as a literal: (b'(\\HasNoChildren) "/" {12}', b'Target Order')
             flags, name = raw[0].decode("utf-8", "replace"), raw[1].decode("utf-8", "replace")
-            if "\\Noselect" not in flags and not SKIP_FOLDERS.search(name):
+            if "\\Noselect" not in flags and not _skip(name, junk_ok):
                 names.append(name)
             continue
         s = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
         if "\\Noselect" in s or "\\NoSelect" in s:
             continue
         m = re.search(r'"([^"]*)"\s*$', s) or re.search(r"\s(\S+)\s*$", s)
-        if m and not SKIP_FOLDERS.search(m.group(1)):
+        if m and not _skip(m.group(1), junk_ok):
             names.append(m.group(1))
-    if acct["provider"] == "gmail" and "[Gmail]/All Mail" in names:
-        return ["[Gmail]/All Mail"]
+    if acct["provider"] == "gmail" and "[Gmail]/All Mail" in names:  # All Mail has everything but Spam and Trash
+        return ["[Gmail]/All Mail"] + [n for n in names if JUNK.search(n)]
     return names or ["INBOX"]
 
 

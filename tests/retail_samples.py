@@ -124,3 +124,39 @@ NEGATIVE = [
     _msg("Best Buy <BestBuy@email.bestbuy.com>", "Order now: deals end tonight", _html("Deals", ["Top deals", "Shop now"]), T0),
     _msg("Target <targetnews_at_em_target_com_q9w8e7@icloud.com>", "Free shipping on your next order", _html("Deals!", ["Shop deals"]), T0),
 ]
+
+
+# ---------------- more stores and email types (modelled on what these stores send)
+EXTRA = [
+    (_msg("AT&T <att@emailff.att-mail.com>", "Thanks for your order!", _html("We got your order.", [
+        "Thanks for your order", "Account number: 287312345678", "Order number: 23-123456789012345",
+        _item("Apple iPhone 17 Pro 256GB Cosmic Orange", 1, "1099.99"), "eSIM activation 1 $0.00", "Subtotal $1,099.99", "Total $1,189.98"]), T0),
+     {"retailer": "AT&T", "order_number": "23-123456789012345", "status": "placed", "items": 1, "item0": "Apple iPhone 17 Pro"}),
+    (_msg("T-Mobile <noreply@t-mobile.com>", "Your T-Mobile order has shipped", _html("On the way", ["Good news! Your order has shipped.", "Order number: TM8829471023", "Tracking number 1Z999AA10123456785"]), T0),
+     {"retailer": "T-Mobile", "order_number": "TM8829471023", "status": "shipped", "tracking": "1Z999AA10123456785"}),
+    (_msg("PlayStation <reply@email.direct.playstation.com>", "Your Pre-Order Payment Will Be Processed Soon", _html("Pre-order", [
+        "Your pre-order payment will be processed soon", "Order Number: 1012345678", _item("PlayStation 5 Pro Console", 1, "749.99"), "Total $812.86"]), T0),
+     {"retailer": "PlayStation Direct", "order_number": "1012345678", "status": "placed", "items": 1}),
+    (_msg("Apple Store <order_acknowledgment@orders.apple.com>", "We're processing your order W1234567890", _html("Thanks", [
+        "Thank you for your order.", "Order Number: W1234567890", _item("iPad mini (A17 Pro) Wi-Fi 128GB", 1, "499.00"), "Total $539.92"]), T0),
+     {"retailer": "Apple", "order_number": "W1234567890", "status": "placed"}),
+    (_msg("Amazon.com <shipment-tracking@amazon.com>", "Running late: Your package with Toys & Games items", _html("Delayed", [
+        "Your package is running late", "Order # 112-1234567-1234567", "New delivery estimate: Friday"]), T0),
+     {"retailer": "Amazon", "order_number": "112-1234567-1234567", "status": "delayed"}),
+    (_msg("Amazon.com <shipment-tracking@amazon.com>", "Your package is ready for pickup at Amazon Hub Locker", _html("Hub", [
+        "Your package is ready for pickup", "Order # 112-1234567-1234567", "Pickup code: 123456", "Pick up by Dec 12"]), T0),
+     {"retailer": "Amazon", "order_number": "112-1234567-1234567", "status": "delivered"}),
+    (_msg("Walmart.com <help@walmart.com>", "Package arriving by Thu, Dec 10", _html("On the way", ["Your package is on the way", "Order# 2000160-11223344", "Tracking number: 9400111899223817265842"]), T0),
+     {"retailer": "Walmart", "order_number": "2000160-11223344", "status": "shipped"}),
+    (_msg("Walmart.com <help_at_walmart_com_q1w2e3@icloud.com>", "Your package is delayed", _html("Delayed", ["We're sorry, your package is delayed", "Order# 2000160-11223344"]), T0),
+     {"retailer": "Walmart", "order_number": "2000160-11223344", "status": "delayed"}),
+    (_msg("DFYNE <orders@dfyne.com>", "Order #DFYNE48213 confirmed", _html("Thanks", [
+        "Thank you for your purchase!", "Order #DFYNE48213", _item("Impact Seamless Leggings", 2, "120.00"), "Subtotal $120.00", "Total $128.50",
+        '<img src="https://cdn.shopify.com/s/files/1/products/leggings.jpg">']), T0),
+     {"retailer": "DFYNE", "order_number": "DFYNE48213", "status": "placed", "universal": True}),
+    (_msg("Jellycat <hello@jellycat.com>", "Your Jellycat order has shipped", _html("Shipped", [
+        "Your order is on its way", "Order #JC102938", "Tracking: 1Z999AA10123456786", "Track with DoorDash: https://track.doordash.com/share/abc123/track"]), T0),
+     {"retailer": "Jellycat", "order_number": "JC102938", "status": "shipped"}),
+]
+# a UPS email for the T-Mobile package above
+UPS_DELIVERED = _msg("UPS <mcinfo@ups.com>", "UPS Update: Package Delivered", _html("Delivered", ["Your package was delivered.", "Tracking Number: 1Z999AA10123456785"]), T0 + 2 * 86400)

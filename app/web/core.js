@@ -256,3 +256,18 @@ async function showLock(msg) {
     <div class="fld"><input class="inp" id="surl" value="${esc(st.server)}"></div><div class="mfoot"><button class="btn" data-close>Cancel</button><button class="btn p" id="ssave">Save</button></div>`,
     { onMount: m => $('#ssave', m).onclick = async () => { const r = await act(() => api('/api/license/server', { url: $('#surl', m).value })); if (r) { closeModal(); lockOpen = false; L.classList.add('hidden'); showLock(); } } });
 }
+
+/* tracking page for a tracking number (or the carrier's own link, e.g. DoorDash) */
+function trackUrl(t, carrier) {
+  t = (t || '').trim(); if (!t) return '';
+  if (/^https?:\/\//i.test(t)) return t;
+  const n = t.replace(/\s/g, ''), c = (carrier || '').toLowerCase();
+  if (c.includes('ups') || /^1Z/i.test(n)) return 'https://www.ups.com/track?tracknum=' + n;
+  if (c.includes('usps') || /^9[2345]\d{18,22}$/.test(n)) return 'https://tools.usps.com/go/TrackConfirmAction?tLabels=' + n;
+  if (c.includes('fedex')) return 'https://www.fedex.com/fedextrack/?trknbr=' + n;
+  if (c.includes('amazon') || /^TBA/i.test(n)) return 'https://track.amazon.com/tracking/' + n;
+  if (c.includes('dhl')) return 'https://www.dhl.com/us-en/home/tracking.html?tracking-id=' + n;
+  return 'https://parcelsapp.com/en/tracking/' + n;
+}
+function trackLink(o) { const u = trackUrl(o.tracking, o.carrier); if (!u) return '—'; const label = /^https?:/i.test(o.tracking) ? (o.carrier || 'Track') + ' tracking page' : o.tracking; return `<a href="#" data-ext="${esc(u)}" class="mono">${esc(label)}</a>`; }
+document.addEventListener('click', e => { const a = e.target.closest('[data-ext]'); if (!a) return; e.preventDefault(); e.stopPropagation(); api('/api/open_url', { url: a.dataset.ext }).catch(() => window.open(a.dataset.ext, '_blank')); });

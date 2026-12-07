@@ -10,10 +10,10 @@ import urllib.request
 from . import config, db
 from .parsers import STATUS_LABEL
 
-EVENTS = [("placed", "Order placed"), ("shipped", "Shipped"), ("out_for_delivery", "Out for delivery"), ("delivered", "Delivered"),
+EVENTS = [("placed", "Order placed"), ("shipped", "Shipped"), ("delayed", "Delayed"), ("out_for_delivery", "Out for delivery"), ("delivered", "Delivered"),
           ("cancelled", "Cancelled"), ("partially_cancelled", "Partially cancelled"), ("refunded", "Refunded"),
           ("attention", "Needs attention"), ("checkout", "New checkout")]
-COLORS = {"placed": 0x4C8DF6, "shipped": 0xF5A524, "out_for_delivery": 0xF5A524, "delivered": 0x34D399, "cancelled": 0xE5304F,
+COLORS = {"placed": 0x4C8DF6, "shipped": 0xF5A524, "out_for_delivery": 0xF5A524, "delayed": 0xF97316, "delivered": 0x34D399, "cancelled": 0xE5304F,
           "partially_cancelled": 0xE5304F, "refunded": 0xA78BFA, "attention": 0xF5A524, "checkout": 0x34D399, "test": 0x8A8A99}
 
 

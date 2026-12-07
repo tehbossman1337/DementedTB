@@ -20,25 +20,37 @@ RETAILERS = {
     "TCGplayer": ["tcgplayer.com"],
     "Newegg": ["newegg.com"],
     "Micro Center": ["microcenter.com"],
+    "AT&T": ["att.com", "att-mail.com", "emailff.att-mail.com"],
+    "T-Mobile": ["t-mobile.com", "t-mobileemail.com", "tmobile.com"],
+    "PlayStation Direct": ["direct.playstation.com", "playstation.com", "playstation.sony.com", "sonyentertainmentnetwork.com"],
+    "Apple": ["orders.apple.com", "email.apple.com", "apple.com"],
+    "Etsy": ["etsy.com", "etsy.net"],
+    "Jellycat": ["jellycat.com"],
 }
+CARRIER_SENDERS = {"UPS": ["ups.com"], "FedEx": ["fedex.com"], "USPS": ["usps.com"], "DoorDash": ["doordash.com"]}
 BRANDS = {"Pokémon Center": ["pokemon center", "pokémon center", "pokemoncenter"], "Target": ["target.com", "target order", "target brands, inc", "target circle"], "Walmart": ["walmart"],
           "Best Buy": ["best buy", "bestbuy"], "GameStop": ["gamestop"], "Costco": ["costco"], "Sam's Club": ["sam's club", "samsclub"],
-          "Amazon": ["amazon"], "TCGplayer": ["tcgplayer"], "Newegg": ["newegg"], "Micro Center": ["micro center", "microcenter"]}
+          "Amazon": ["amazon"], "TCGplayer": ["tcgplayer"], "Newegg": ["newegg"], "Micro Center": ["micro center", "microcenter"],
+          "AT&T": ["at&t", "att.com"], "T-Mobile": ["t-mobile"], "PlayStation Direct": ["playstation direct", "direct.playstation"], "Apple": ["apple store", "apple.com/shop"],
+          "Etsy": ["etsy"], "Jellycat": ["jellycat"]}
 RETAILER_COLORS = {"Pokémon Center": "#f5c400", "Target": "#e5304f", "Walmart": "#2f7de1", "Best Buy": "#f0d000", "GameStop": "#e11d48",
-                   "Costco": "#d33a3a", "Sam's Club": "#2f7de1", "Amazon": "#f59e0b", "TCGplayer": "#34a0e8", "Newegg": "#f97316", "Micro Center": "#4aa3ff"}
+                   "Costco": "#d33a3a", "Sam's Club": "#2f7de1", "Amazon": "#f59e0b", "TCGplayer": "#34a0e8", "Newegg": "#f97316", "Micro Center": "#4aa3ff",
+                   "AT&T": "#00a8e0", "T-Mobile": "#e20074", "PlayStation Direct": "#2e6fe0", "Apple": "#a1a1aa", "Etsy": "#f1641e", "Jellycat": "#c084fc"}
 
-STATUS_ORDER = ["placed", "shipped", "out_for_delivery", "delivered"]
-STATUS_LABEL = {"placed": "Placed", "shipped": "Shipped", "out_for_delivery": "Out for delivery", "delivered": "Delivered",
+STATUS_ORDER = ["placed", "shipped", "delayed", "out_for_delivery", "delivered"]
+STATUS_LABEL = {"placed": "Placed", "shipped": "Shipped", "delayed": "Delayed", "out_for_delivery": "Out for delivery", "delivered": "Delivered",
                 "cancelled": "Cancelled", "partially_cancelled": "Partially cancelled", "refunded": "Refunded"}
 
 STATUS_RULES = [  # first match wins; checked against the subject, then the start of the body
     ("refunded", r"refund(ed)? (has been |was |is )?(issued|processed|initiated|on its way)|your refund|refund (confirmation|issued|processed)"),
     ("partially_cancelled", r"partial(ly)? cancel|some items? (in|from) your order (was|were|has been|have been|got) cancel|some items? (was|were|has been|have been) cancel|an item (in|from) your order (was|has been) cancel|item(s)? (was|were|has been|have been) cancel|part of your order|had to cancel (an|some|one) item"),
     ("cancelled", r"cancel+ed|has been cancel|order cancellation|cancellation (confirm|notice)|unable to (fulfill|ship)|we.?re sorry.*order"),
+    ("delayed", r"(is|are|was|has been|running) (now )?(delayed|late)|running late|delivery (is |has been )?delayed|package (is )?delayed|new (estimated )?delivery date|delay(ed)? (in|with) (your|the) (delivery|shipment)"),
+    ("delivered", r"ready for pick ?up at|is at (the )?amazon hub|available for pick ?up|ready to be picked up"),
     ("out_for_delivery", r"out for delivery|arriv(ing|es) today|driver is on the way|on (its|the) way to you today|your delivery is (almost here|on the way)"),
     ("delivered", r"\bdelivered\b|has been delivered|was delivered|ready for pickup|picked up"),
-    ("shipped", r"\bshipped\b|has shipped|on its way|tracking number|shipment (confirmation|notification)|in transit"),
-    ("placed", r"order (confirmation|confirmed|received|placed|summary|details)|we got your order|order (has been|was) (received|placed)|here.?s your order|thank(s| you) for (your|shopping|ordering)|thank(s| you) for (your )?.{0,40}order|we.?ve received your order|your .{0,40}order|order #|confirmation"),
+    ("shipped", r"\bshipped\b|has shipped|on its way|tracking number|shipment (confirmation|notification)|in transit|package (is )?arriving by|arriving (by|on) |label (was )?created"),
+    ("placed", r"about to ship|preparing (your order|to ship)|pre-?order (payment|confirmed|confirmation)|payment will be processed|order (confirmation|confirmed|received|placed|summary|details)|we got your order|order (has been|was) (received|placed)|here.?s your order|thank(s| you) for (your|shopping|ordering)|thank(s| you) for (your )?.{0,40}order|we.?ve received your order|your .{0,40}order|order #|confirmation"),
 ]
 ORDER_NO = [
     r"order\s*(?:number|no\.?|#|id)\s*[:#]?\s*([A-Z0-9][A-Z0-9\-]{5,24})",
@@ -70,6 +82,39 @@ PROFILES = {
         "skip_sender": r"bestbuy@email\.bestbuy\.com|@e\.bestbuy\.com",
     },
 }
+PROFILES.update({
+    "Amazon": {
+        "order": [r"\b(\d{3}-\d{7}-\d{7})\b"],
+        "status": [("delayed", r"running late|delayed|new delivery (date|estimate)"), ("delivered", r"ready for pick ?up|amazon hub|picked up|^delivered"),
+                   ("out_for_delivery", r"out for delivery|arriving today"), ("shipped", r"^shipped|has shipped|now arriving|arriving (tomorrow|by|on)"),
+                   ("cancelled", r"cancel+ed|cancellation"), ("placed", r"^ordered|your amazon(\.com)? order|order (confirmation|placed)")],
+        "skip_sender": r"marketplace-messages@|store-news@|@marketing\.amazon|deals@",
+    },
+    "AT&T": {  # the account number must never be read as the order or an item
+        "order": [r"order\s*(?:number|#|no\.?)\s*[:#]?\s*(\d{2}-\d{10,15})", r"order\s*(?:number|#|no\.?)\s*[:#]?\s*([A-Z0-9]{2,4}-?\d{8,15})"],
+        "status": [("cancelled", r"cancel+ed"), ("delivered", r"delivered"), ("shipped", r"shipped|on (its|the) way|tracking"), ("placed", r"order (received|confirmation|confirmed)|thanks for your order")],
+    },
+    "T-Mobile": {
+        "order": [r"order\s*(?:number|#|no\.?|id)\s*[:#]?\s*([A-Z0-9]{8,20})"],
+        "status": [("cancelled", r"cancel+ed"), ("delivered", r"delivered"), ("shipped", r"shipped|on (its|the) way|tracking"), ("placed", r"order (received|confirmation|confirmed|placed)|thanks for (your )?order")],
+    },
+    "PlayStation Direct": {
+        "order": [r"order\s*(?:number|#|no\.?|id)\s*[:#]?\s*(\d{8,14})", r"\b(\d{10,12})\b"],
+        "status": [("placed", r"pre-?order payment will be processed|pre-?order (confirmation|confirmed)|thank(s| you) for (your )?(pre-?)?order"),
+                   ("cancelled", r"cancel+ed"), ("delivered", r"delivered"), ("shipped", r"shipped|on (its|the) way")],
+    },
+    "Apple": {
+        "order": [r"\b(W\d{9,11})\b", r"order\s*(?:number|#|no\.?)\s*[:#]?\s*(W\d{8,12})"],
+        "status": [("placed", r"we.?re processing your order|order (confirmation|acknowledg)|thank(s| you) for your order"), ("delivered", r"delivered|ready for pick ?up"),
+                   ("shipped", r"shipped|on (its|the) way|shipment"), ("cancelled", r"cancel+ed")],
+        "skip_sender": r"news@|@insideapple\.apple\.com|appleid@|do_not_reply@itunes|no_reply@email\.apple\.com",
+    },
+})
+PROFILES["Walmart"]["status"] = [("delayed", r"(package|order|delivery) (is |has been )?delayed|running late")] + PROFILES["Walmart"]["status"] + [
+    ("shipped", r"package arriving by|arriving (by|on) |is on (its|the) way")]
+PROFILES["Target"]["status"] = [("cancelled", r"cancel+ed"), ("delayed", r"delayed|running late")] + PROFILES["Target"]["status"]
+PROFILES["Target"]["status"].insert(2, ("placed", r"about to ship|getting (your order|it) ready"))
+
 NOT_ORDER_SUBJECT = re.compile(r"\b(welcome to|verify your|confirm your email|password|sign[- ]?in|security code|one[- ]time (pass)?code|verification code|"
                                r"account (created|update)|create your account|survey|review your (purchase|item)|rate your|how did we do|tell us what you think)\b", re.I)
 TRACKING = [r"\b(1Z[0-9A-Z]{16})\b", r"\b(9[2345]\d{18,22})\b", r"tracking\s*(?:number|no\.?|#)?\s*[:#]?\s*([A-Z0-9]{10,30})"]
@@ -92,7 +137,7 @@ def find_total(body):
 PRICE = re.compile(r"\$\s*([\d,]+\.\d{2})")
 SKU_RE = re.compile(r"(?:sku|dpci|item\s*#|item number|model)\s*[:#]?\s*([A-Z0-9\-]{5,20})", re.I)
 NOT_ITEM = re.compile(r"\b(total|subtotal|sub-total|tax|shipping|handling|discount|savings?|save|from|gift|balance|estimated|points|was|price|payment|visa|"
-                      r"mastercard|amex|paypal|promo|coupon|order|delivery|fee|refund)\b", re.I)
+                      r"mastercard|amex|paypal|promo|coupon|order|delivery|fee|refund|esim|e-sim|activation|activate|account( number)?|acct)\b", re.I)
 QTY_ONLY = re.compile(r"^(?:qty|quantity)\s*[:x]?\s*(\d{1,3})\b|^x\s*(\d{1,3})$|^(\d{1,3})\s*x$", re.I)
 ITEM_A = re.compile(r"^\s*(\d{1,3})\s*[x×]\s+(.{6,120}?)(?:\s+[-–@]\s*|\s+)\$\s*([\d,]+\.\d{2})\s*$", re.I)
 ITEM_B = re.compile(r"^\s*(.{6,120}?)\s+(?:qty|quantity)\s*[:x]?\s*(\d{1,3})\s+(?:\$\s*)?([\d,]+\.\d{2})\s*$", re.I)
@@ -261,6 +306,8 @@ CARRIERS = [("UPS", r"^1Z[0-9A-Z]{16}$"), ("USPS", r"^(9[2345]\d{18,22}|[A-Z]{2}
 
 
 def guess_carrier(n):
+    if "doordash.com" in (n or "").lower():
+        return "DoorDash"
     n = (n or "").upper().replace(" ", "")
     return next((c for c, p in CARRIERS if re.match(p, n)), "")
 
@@ -291,8 +338,11 @@ def parse_email(sender, subject, body, date_header=None, extra="", default=None)
         return None, "no order number found"
     total = find_total(body)
     tracking = ""
-    if status in ("shipped", "out_for_delivery", "delivered", "placed"):
+    if status in ("shipped", "out_for_delivery", "delivered", "placed", "delayed"):
         tracking = _first(TRACKING, body) if status != "placed" else ""
+    dd = re.search(r"(https://(?:track|drd)\.doordash\.com/[^\s\"'<>)]+|https://www\.doordash\.com/drive/portal/track/[^\s\"'<>)]+)", body or "")
+    if dd and not re.match(r"^(1Z|9[2345]\d{18})", tracking or ""):  # DoorDash (DashLink) delivery: the tracking page is the link
+        tracking = dd.group(1)
     try:
         d = parsedate_to_datetime(date_header).date().isoformat() if date_header else None
     except Exception:
@@ -303,3 +353,70 @@ def parse_email(sender, subject, body, date_header=None, extra="", default=None)
     items = fix_item_prices(items, money["subtotal"], tot)
     return {"retailer": retailer, "order_number": order_no.upper(), "status": status, "date": d or datetime.now().date().isoformat(),
             "total": tot, "tracking": tracking, "carrier": guess_carrier(tracking), "items": items, **money}, ""
+
+
+# ------------------------------------------------------------------ Universal Detector: stores we don't list (Shopify and similar)
+SHOPIFY = re.compile(r"cdn\.shopify\.com|shopifycdn|myshopify\.com|shopify_email|/shopify/|shop\.app|powered by shopify", re.I)
+SHOP_ORDER = [r"order\s*#\s*([A-Z]{0,8}[-]?\d{3,12})\b", r"order\s*(?:number|no\.?)\s*[:#]?\s*([A-Z]{0,8}[-]?\d{3,12})\b", r"#\s*([A-Z]{2,8}\d{3,10})\b"]
+
+
+def store_name(sender):
+    """A readable store name from the sender: 'Jellycat' from 'Jellycat <hello@jellycat.com>', else the domain's main part."""
+    from email.utils import parseaddr
+    nm, addr = parseaddr(sender or "")
+    nm = re.sub(r"\s*(orders?|support|team|customer (care|service)|no-?reply|shop|store|notifications?)\s*$", "", (nm or "").strip(), flags=re.I).strip(" -|")
+    if nm and len(nm) <= 40 and not re.search(r"@|no-?reply", nm, re.I):
+        return nm
+    dom = (addr.rsplit("@", 1)[-1] if "@" in addr else "").lower()
+    parts = [p for p in dom.split(".") if p not in ("com", "co", "uk", "net", "org", "io", "shop", "store", "mail", "email", "e", "em", "orders", "us", "ca")]
+    return parts[-1].replace("-", " ").title() if parts else ""
+
+
+def universal(sender, subject, body, date_header=None):
+    """Read an order email from a store with no built-in reader, when it is clearly a store order (Shopify markers, or an order
+    number plus an order-like subject from a real shop). Returns an event or None."""
+    if not (SHOPIFY.search(body or "") or re.search(r"\border\s*#\s*[A-Z]{0,8}\d{3,}", subject or "", re.I)):
+        return None
+    if NOT_ORDER_SUBJECT.search(subject or ""):
+        return None
+    store = store_name(unrelay(sender))
+    if not store:
+        return None
+    status = detect_status(subject, body)
+    if not status:
+        return None
+    order_no = _first(SHOP_ORDER, f"{subject}\n{body}")
+    if not order_no:
+        return None
+    try:
+        d = parsedate_to_datetime(date_header).date().isoformat() if date_header else None
+    except Exception:
+        d = None
+    money = amounts(body)
+    total = find_total(body)
+    tot = float(total.replace(",", "")) if total else None
+    tracking = _first(TRACKING, body) if status != "placed" else ""
+    items = fix_item_prices(parse_items(body), money["subtotal"], tot) if status not in ("cancelled", "refunded") else []
+    return {"retailer": store, "order_number": order_no.upper().lstrip("#"), "status": status, "date": d or datetime.now().date().isoformat(), "total": tot,
+            "tracking": tracking, "carrier": guess_carrier(tracking), "items": items, "universal": True, **money}
+
+
+# ------------------------------------------------------------------ carrier emails (UPS, FedEx, USPS, DoorDash): update the order with that tracking number
+def carrier_event(sender, subject, body):
+    s = unrelay(sender or "").lower()
+    carrier = next((c for c, doms in CARRIER_SENDERS.items() if any(d in s for d in doms)), None)
+    if not carrier:
+        return None
+    status = None
+    for st, pat in (("delivered", r"\bdelivered\b"), ("out_for_delivery", r"out for delivery|arriving today|is on the way to you"), ("delayed", r"delay|exception|running late"),
+                    ("shipped", r"shipped|label created|in transit|on its way|is coming|scheduled")):
+        if re.search(pat, subject or "", re.I) or (st != "shipped" and re.search(pat, (body or "")[:600], re.I)):
+            status = st
+            break
+    tr = _first(TRACKING, f"{subject}\n{body}") if carrier != "DoorDash" else ""
+    if carrier == "DoorDash":
+        m = re.search(r"(https://(?:track|drd)\.doordash\.com/\S+|https://www\.doordash\.com/drive/portal/track/\S+)", body or "")
+        tr = m.group(1).rstrip(").,") if m else ""
+    if not status or not tr:
+        return None
+    return {"carrier": carrier, "tracking": tr, "status": status}

@@ -107,6 +107,30 @@ def apply_event(c, ev, account="", manual=False, announce=True):
     return outcome, oid
 
 
+def apply_carrier(c, ce, announce=True):
+    """A carrier's own email (UPS 'Delivered', DoorDash tracking…) for a package on one of your orders. Returns an outcome or None."""
+    key = re.sub(r"\s", "", ce["tracking"]).upper()
+    rows = [r for r in db.rows(c, "SELECT * FROM orders WHERE tracking<>''") if re.sub(r"\s", "", r["tracking"]).upper() == key]
+    if not rows:
+        return None
+    out = []
+    for row in rows:
+        new = next_status(row["status"], ce["status"])
+        if not row["carrier"]:
+            c.execute("UPDATE orders SET carrier=? WHERE id=?", (ce["carrier"], row["id"]))
+        if new != row["status"]:
+            c.execute("UPDATE orders SET status=?, updated_at=? WHERE id=?", (new, db.now(), row["id"]))
+            log_event(c, row["id"], new, f"Updated from a {ce['carrier']} email")
+            if announce:
+                notify.notify(c, new, f"{STATUS_LABEL[new]}: {row['retailer']}", row["product"] or f"Order {row['order_number']}", link="tracking",
+                              dedupe=f"o:{row['id']}:{new}", fields={"Order": row["order_number"], "Carrier": ce["carrier"]})
+            c.commit()
+            _to_inventory(c, row["id"])
+        out.append(f"{row['status']} -> {new}" if new != row["status"] else "no change")
+    c.commit()
+    return f"{ce['carrier']}: " + ", ".join(out)
+
+
 # ------------------------------------------------------------------ reads
 def list_orders(c):
     orders = db.rows(c, "SELECT * FROM orders ORDER BY COALESCE(order_date,'') DESC, id DESC")

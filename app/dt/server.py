@@ -608,6 +608,23 @@ def _(c, q):
             "update_repo": updater.repo(), "exports": config.exports_dir()}
 
 
+PREFS = {"mail.scan_junk": "0", "tracker.sort": "order_date", "appearance.cb": "none", "appearance.contrast": "0", "appearance.scale": "100",
+         "appearance.motion": "0", "arsenal.price_lookup": "0", "updates.auto": "1"}
+
+
+@get("/api/prefs")
+def _(c, q):
+    return {k: db.get(c, k, v) for k, v in PREFS.items()}
+
+
+@post("/api/prefs")
+def _(c, b):
+    for k, v in b.items():
+        if k in PREFS:
+            db.put(c, k, str(v))
+    return {k: db.get(c, k, v) for k, v in PREFS.items()}
+
+
 @post("/api/settings/presence")
 def _(c, b):
     return {"ok": True, **presence.save(c, b)}

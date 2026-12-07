@@ -1,5 +1,5 @@
 /* Order Tracker pages: Tracking, Needs attention, Email accounts, Discord webhooks */
-const STATUS_ORDER = ['placed', 'shipped', 'out_for_delivery', 'delivered', 'cancelled', 'partially_cancelled', 'refunded'];
+const STATUS_ORDER = ['placed', 'shipped', 'delayed', 'out_for_delivery', 'delivered', 'cancelled', 'partially_cancelled', 'refunded'];
 const pill = (st, label) => `<span class="pill ${st}"><i></i>${esc(label)}</span>`;
 const pbadge = (o) => o.image ? `<div class="pb"><img src="${esc(o.image)}"></div>` : `<div class="pb" style="background:${o.color || '#8a8a99'}">${esc((o.retailer || '?')[0])}</div>`;
 
@@ -40,7 +40,7 @@ PAGES.tracking = async function (v) {
      <select class="sel" id="tret" style="width:190px"><option value="">All retailers</option>${d.retailers.map(r => `<option ${TR.retailer === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
      <div class="chips" id="trange">${[['all', 'All'], ['7', '7 days'], ['30', '30 days'], ['90', '90 days']].map(([k, l]) => `<button data-r="${k}" class="${TR.range === k ? 'on' : ''}">${l}</button>`).join('')}</div>
    </div>
-   <div class="chips" id="tstat" style="margin-bottom:18px">${[['all', 'All'], ['placed', 'Placed'], ['shipped', 'Shipped'], ['out_for_delivery', 'Out for delivery'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled'], ['partially_cancelled', 'Partially cancelled'], ['refunded', 'Refunded']].map(([k, l]) => `<button data-s="${k}" class="${TR.status === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+   <div class="chips" id="tstat" style="margin-bottom:18px">${[['all', 'All'], ['placed', 'Placed'], ['shipped', 'Shipped'], ['delayed', 'Delayed'], ['out_for_delivery', 'Out for delivery'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled'], ['partially_cancelled', 'Partially cancelled'], ['refunded', 'Refunded']].map(([k, l]) => `<button data-s="${k}" class="${TR.status === k ? 'on' : ''}">${l}</button>`).join('')}</div>
    <div class="card"><div class="hd"><h3>Recent orders</h3><div class="r"><button class="btn sm" id="tcols">Columns</button><button class="btn sm" id="tadd">Add order</button></div></div>
      <div id="tbulk"></div><div class="tbl-wrap" id="ttable"></div></div></div>`;
   let tqt; $('#tq').oninput = e => { TR.q = e.target.value; clearTimeout(tqt); tqt = setTimeout(drawOrders, 120); };
@@ -70,7 +70,7 @@ function drawOrders() {
   const cell = (c, o) => ({
     product: `<td class="p"><div class="pcell">${pbadge(o)}<span>${esc(o.product || '(no product)')}</span></div></td>`, order: `<td class="mono">${esc(o.order_number)}</td>`,
     price: `<td style="font-weight:600">${money(o.total)}</td>`, account: `<td class="mono">${esc(o.account || '—')}</td>`, retailer: `<td>${esc(o.retailer)}</td>`,
-    status: `<td>${pill(o.status, o.status_label)}</td>`, date: `<td>${fdate(o.order_date)}</td>`, tracking: `<td class="mono">${esc(o.tracking || '—')}</td>`, qty: `<td>${o.qty}</td>`
+    status: `<td>${pill(o.status, o.status_label)}</td>`, date: `<td>${fdate(o.order_date)}</td>`, tracking: `<td class="mono">${trackLink(o)}</td>`, qty: `<td>${o.qty}</td>`
   }[c[0]]);
   $('#ttable').innerHTML = rows.length ? `<table class="t"><thead><tr><th style="width:34px"><input type="checkbox" class="ck" id="tall" ${rows.length && all.every(o => sel.has(o.id)) ? 'checked' : ''}></th>${cols.map(c => `<th data-c="${c[0]}">${c[1]}<span class="ar">${TR.sort.col === c[0] ? (TR.sort.dir > 0 ? '▲' : '▼') : '⇅'}</span></th>`).join('')}</tr></thead>
     <tbody>${rows.map(o => `<tr data-id="${o.id}" class="${sel.has(o.id) ? 'sel' : ''}"><td><input type="checkbox" class="ck" ${sel.has(o.id) ? 'checked' : ''}></td>${cols.map(c => cell(c, o)).join('')}</tr>`).join('')}</tbody></table>${all.length > rows.length ? `<div style="text-align:center;padding:14px"><button class="btn sm" id="tmore">Show more (${all.length - rows.length} more)</button></div>` : ''}`
@@ -120,7 +120,7 @@ async function orderDrawer(id) {
   openDrawer(`<div class="row"><h2 style="margin:0;flex:1">Order ${esc(o.order_number)}</h2><button class="iconbtn" data-dclose>${icon('x', 18)}</button></div>
     <div class="row" style="margin:14px 0">${pbadge(full)}<div><b>${esc(o.retailer)}</b><div class="muted small">${esc(o.product || 'No product read')}</div></div><span style="margin-left:auto">${pill(o.status, TR.data.statuses[o.status])}</span></div>
     <div class="kv"><span>Total</span><span>${money(o.total)}${o.subtotal != null || o.tax != null || o.shipping != null ? `<span class="muted small" style="display:block">${[o.subtotal != null && 'items ' + money(o.subtotal), o.tax != null && 'tax ' + money(o.tax), o.shipping != null && (o.shipping ? 'shipping ' + money(o.shipping) : 'free shipping')].filter(Boolean).join(' · ')}</span>` : ''}</span><span>Ordered</span><span>${fdate(o.order_date)}</span><span>Account</span><span class="mono">${esc(o.account || '—')}</span>
-      <span>Tracking</span><span class="mono">${esc(o.tracking || '—')} ${o.carrier ? `<span class="muted">· ${esc(o.carrier)}</span>` : ''}</span>${o.delivery_detail ? `<span>Carrier says</span><span>${esc(o.delivery_detail)}</span>` : ''}${o.eta ? `<span>Expected</span><span>${esc(o.eta)}</span>` : ''}
+      <span>Tracking</span><span class="mono">${trackLink(o)} ${o.carrier ? `<span class="muted">· ${esc(o.carrier)}</span>` : ''}</span>${o.delivery_detail ? `<span>Carrier says</span><span>${esc(o.delivery_detail)}</span>` : ''}${o.eta ? `<span>Expected</span><span>${esc(o.eta)}</span>` : ''}
       <span>Source</span><span>${o.source === 'manual' ? 'Added by hand' : 'Email'}</span></div>
     ${o.items.length ? `<div class="cardt" style="margin-top:20px">Items</div>${o.items.map(i => `<div class="row" style="padding:7px 0;border-bottom:1px solid var(--line)"><span style="flex:1">${esc(i.name)}</span><span class="muted">×${i.qty}</span><span>${money(i.unit_price)}</span></div>`).join('')}` : ''}
     ${o.checkouts.length ? `<div class="cardt" style="margin-top:20px">Linked checkouts</div>${o.checkouts.map(c => `<div class="row small" style="padding:5px 0"><span style="flex:1">${esc(c.product)}</span><span class="muted">${esc(c.bot || c.store)}</span></div>`).join('')}` : ''}
@@ -188,12 +188,16 @@ PAGES.email = async function (v) {
       <div><div class="t" style="font-size:17px">${esc(a.email)}</div><div class="s">${esc(a.description)}</div></div>
       <div class="r"><button class="btn sm" data-a="sync">Sync now</button><button class="btn sm" data-a="edit">Edit</button><button class="btn sm" data-a="back">Backfill</button>
       <label class="sw" style="margin:0 10px"><input type="checkbox" data-a="en" ${a.enabled ? 'checked' : ''}><i></i></label><button class="btn sm ghost" data-a="rm">Remove</button></div></div>`).join('') : '<div class="empty"><b>No email accounts yet</b>Add the inbox your orders arrive in. Passwords stay on this computer.<br><button class="btn p" id="m-add2">Add accounts</button></div>'}
+    <div class="card" style="margin-top:6px"><h3>Reading your mail</h3>
+      <p><b>Sync now</b> checks for mail that arrived since the last check. You rarely need it: inboxes are watched live. <b>Backfill</b> re-reads every email in the look-back window, in every folder your mail rules file orders into. Use it after an update that adds a store, or when an order you expect is missing.</p>
+      <label class="tog"><span class="sw"><input type="checkbox" id="m-junk"><i></i></span><span>Also scan Spam / Junk folders<span class="note" style="display:block">For order emails that land there by mistake. Trash is never scanned. Run Backfill once after turning this on.</span></span></label></div>
     <div class="card" style="margin-top:6px"><h3>Your other addresses</h3><p>The addresses you send or forward store emails from. A forward from one of these is read as the original store's email. Your connected mailboxes are always included. Adding an address doesn't add an order or read any mail by itself; run Backfill afterwards to read older forwards.</p>
       ${d.connected.map(e => `<div class="item" style="padding:12px 16px"><span class="mono" style="font-size:14px">${esc(e)}</span><span class="muted small">· connected mailbox (remove the account above to stop using it)</span></div>`).join('')}
       ${d.own.map(e => `<div class="item" style="padding:12px 16px"><span class="mono" style="font-size:14px">${esc(e)}</span><div class="r"><button class="btn sm ghost" data-own="${esc(e)}">Remove</button></div></div>`).join('')}
       <label class="f" style="margin-top:14px">Add an address</label><div class="row"><input class="inp" id="own-i" placeholder="you@example.com"><button class="btn" id="own-b" style="padding:10px 22px">Add</button></div></div></div>`;
   const sync = async (full, id) => { if (await act(() => api('/api/mail/sync', { full, id }), full ? 'Backfill started' : 'Checking mail…')) { setTimeout(refreshPage, 600); const t = setInterval(async () => { const s = await api('/api/mail/sync'); if (!s.running) { clearInterval(t); pollShell(); if (S.route === 'email') refreshPage(); if (s.stats) toast(`Done — ${s.stats.orders} order email${s.stats.orders === 1 ? '' : 's'}, ${s.stats.attention} needing attention${s.stats.errors ? `, ${s.stats.errors} problem(s)` : ''}`); } }, 1200); } };
   $('#m-sync').onclick = () => sync(false);
+  api('/api/prefs').then(p => { const j = $('#m-junk'); if (!j) return; j.checked = p['mail.scan_junk'] === '1'; j.onchange = async () => { await api('/api/prefs', { 'mail.scan_junk': j.checked ? '1' : '0' }); toast(j.checked ? 'Spam / Junk will be scanned' : 'Spam / Junk will be skipped'); }; });
   $('#m-back').onclick = async () => { if (await confirmBox('Backfill all inboxes?', 'Re-reads every email in every connected inbox from the beginning. Safe to repeat — nothing is duplicated and deleted orders stay hidden. It can take a while on a big mailbox.', 'Backfill')) sync(true); };
   $('#m-add').onclick = () => accountModal(); const a2 = $('#m-add2'); if (a2) a2.onclick = () => accountModal();
   $('#m-out').onclick = () => accountModal(null, 'outlook');

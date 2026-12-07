@@ -645,5 +645,26 @@ if os.name != "nt":
     _f = _tf.NamedTemporaryFile("w", suffix=".sh", delete=False); _f.write(_ms); _f.close()
     check("mac update helper is valid shell", _sp.run(["sh", "-n", _f.name]).returncode == 0)
 
+# batch 1: more stores, delayed, carrier emails, Universal Detector
+_c10 = _d3.connect()
+for _m, _w in _RS.EXTRA:
+    _b = _ml2.body_text(_m)
+    _ev, _why = _P.parse_email(_m["From"], _m["Subject"], _b, _m["Date"], extra=f"{_m['Subject']}\n{_b[:800]}")
+    if not _ev and _why == "unknown retailer":
+        _ev = _P.universal(_P.unrelay(_m["From"]), _m["Subject"], _b, _m["Date"])
+    _bad = {k: (_ev or {}).get(k) for k in _w if k not in ("items", "item0") and (_ev or {}).get(k) != _w[k]}
+    if _ev and "items" in _w and len(_ev["items"]) != _w["items"]:
+        _bad["items"] = _ev["items"]
+    if _ev and "item0" in _w and not _ev["items"][0]["name"].startswith(_w["item0"]):
+        _bad["item0"] = _ev["items"]
+    check(f"reads {_w['retailer']} '{_m['Subject'][:40]}'", bool(_ev) and not _bad, (_why, _bad))
+_ml2.process_message(_c10, "<b1-t>", _RS.EXTRA[1][0], "me@icloud.com", [], set(), announce=False)
+check("UPS delivered email moves the matching order to Delivered", _ml2.process_message(_c10, "<b1-u>", _RS.UPS_DELIVERED, "me@icloud.com", [], set(), announce=False) == "order"
+      and _c10.execute("SELECT status FROM orders WHERE order_number='TM8829471023'").fetchone()[0] == "delivered")
+check("Shopify store order is picked up by the Universal Detector", _ml2.process_message(_c10, "<b1-s>", _RS.EXTRA[8][0], "me@icloud.com", [], set(), announce=False) == "order"
+      and _c10.execute("SELECT retailer FROM orders WHERE order_number='DFYNE48213'").fetchone()[0] == "DFYNE")
+check("DoorDash link becomes the tracking page", _P.guess_carrier("https://track.doordash.com/share/x/track") == "DoorDash")
+check("delayed sits between shipped and delivered", _o2.next_status("shipped", "delayed") == "delayed" and _o2.next_status("delayed", "delivered") == "delivered" and _o2.next_status("out_for_delivery", "delayed") == "out_for_delivery")
+
 print(f"{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

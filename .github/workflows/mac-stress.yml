@@ -8,6 +8,10 @@ on:
         description: "One Apple-silicon round only (for checking a fix)"
         type: boolean
         default: false
+      ui_tests:
+        description: "Only these UI tests (blank = all)"
+        type: string
+        default: ""
 jobs:
   stress:
     # Three full rounds on each kind of Mac: big data + load, the whole UI in Safari's engine, then install, 3 updates in a row and 3 restarts.
@@ -33,7 +37,8 @@ jobs:
         run: |
           npm install -g playwright@1 >/dev/null && npx playwright install webkit
           export NODE_PATH=$(npm root -g) PW_BROWSER=webkit
-          tests/run_ui.sh "$PWD/shots" ui_test ui_inv_test ui_features_test ui_inbox_test ui_vault_test ui_tracker2_test ui_arsenal2_test ui_polish_test
+          T="${{ inputs.ui_tests }}"; [ -z "$T" ] && T="ui_test ui_inv_test ui_features_test ui_inbox_test ui_vault_test ui_tracker2_test ui_arsenal2_test ui_polish_test"
+          tests/run_ui.sh "$PWD/shots" $T
       - name: Build app and .dmg
         run: |
           printf 'BUILD = %s\nREPO = "%s"\n' "${{ github.run_number }}" "${{ github.repository }}" > app/dt/build_info.py

@@ -1,12 +1,32 @@
-name: Build Windows installer
+name: Build Mac app
 permissions:
   contents: write
 on:
   workflow_dispatch:
+    inputs:
+      windows:
+        description: "Also build the Windows installer"
+        type: boolean
+        default: false
   push:
     branches: [main, master]
 jobs:
+  release:
+    # Each push publishes a Mac-only release (Apple silicon + Intel .dmg). The mac jobs below add the files.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ github.event.head_commit.message }}
+        run: |
+          n=$(printf '%s' "${NOTES:-Automatic build ${{ github.run_number }}}" | head -1)
+          gh release create "build-${{ github.run_number }}" -R "${{ github.repository }}" --title "Build ${{ github.run_number }}" --notes "$n" --latest
+
   build:
+    # Windows installer: only when started by hand with "Also build the Windows installer" ticked.
+    if: github.event_name == 'workflow_dispatch' && inputs.windows
+    needs: release
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -48,16 +68,13 @@ jobs:
           path: installer_out/DementedToolbox-Setup.exe
       - name: TLS in this build
         run: python -c "import sys; sys.path.insert(0, 'app'); from dt import tls; print(tls.status())"
-      - name: Publish release (so the app can update itself)
-        shell: pwsh
+      - name: Add to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          NOTES: ${{ github.event.head_commit.message }}
-        run: |
-          $n = if ($env:NOTES) { ($env:NOTES -split "`n")[0] } else { "Automatic build ${{ github.run_number }}" }
-          gh release create "build-${{ github.run_number }}" installer_out/DementedToolbox-Setup.exe --title "Build ${{ github.run_number }}" --notes "$n" --latest
+        run: gh release upload "build-${{ github.run_number }}" installer_out/DementedToolbox-Setup.exe --clobber -R "${{ github.repository }}"
 
   update-test:
+    if: github.event_name == 'workflow_dispatch' && inputs.windows
     # Installs the new Setup on a clean Windows machine, opens the app, updates it in-app and checks it comes back with its data.
     needs: build
     runs-on: windows-latest
@@ -79,8 +96,8 @@ jobs:
           path: e2e_out
 
   mac:
-    # The Mac app (Apple silicon, and Intel where GitHub still offers an Intel Mac), added to the same release as a .dmg.
-    needs: build
+    # The Mac app (Apple silicon, and Intel where GitHub still offers an Intel Mac), added to the release as a .dmg.
+    needs: release
     strategy:
       fail-fast: false
       matrix:

@@ -6,7 +6,8 @@ for t in "$@"; do
   pkill -f "python.* dev_stack.py" 2>/dev/null; sleep 1; rm -f /tmp/ds.out
   if [ "$t" = ui_polish_test ]; then U=1; else U=0; fi
   (INBOX_LIVE=1 UPDATED=$U python3 dev_stack.py > /tmp/ds.out 2>/tmp/ds.err &)
-  for i in $(seq 60); do [ -s /tmp/ds.out ] && break; sleep 1; done
+  for i in $(seq 150); do [ -s /tmp/ds.out ] && break; sleep 1; done
+  if [ ! -s /tmp/ds.out ]; then echo "== $t: the test app didn't start:"; tail -30 /tmp/ds.err; FAILED=1; continue; fi
   J=$(head -1 /tmp/ds.out); APP=$(echo "$J" | python3 -c "import json,sys;print(json.load(sys.stdin)['app'])"); KEY=$(echo "$J" | python3 -c "import json,sys;print(json.load(sys.stdin)['key'])")
   res=$(to 300 node "$t.js" "$APP" "$KEY" "$OUT" 2>&1); code=$?
   if [ $code -ne 0 ]; then  # one retry: a cold first page load on a busy runner can miss a 30s wait

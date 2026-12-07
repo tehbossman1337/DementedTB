@@ -3,14 +3,19 @@ permissions:
   contents: read
 on:
   workflow_dispatch:
+    inputs:
+      quick:
+        description: "One Apple-silicon round only (for checking a fix)"
+        type: boolean
+        default: false
 jobs:
   stress:
     # Three full rounds on each kind of Mac: big data + load, the whole UI in Safari's engine, then install, 3 updates in a row and 3 restarts.
     strategy:
       fail-fast: false
       matrix:
-        mac: [{ runner: macos-latest, arch: arm64 }, { runner: macos-15-intel, arch: intel }]
-        round: [1, 2, 3]
+        mac: ${{ fromJSON(inputs.quick && '[{"runner":"macos-latest","arch":"arm64"}]' || '[{"runner":"macos-latest","arch":"arm64"},{"runner":"macos-15-intel","arch":"intel"}]') }}
+        round: ${{ fromJSON(inputs.quick && '[1]' || '[1,2,3]') }}
     runs-on: ${{ matrix.mac.runner }}
     timeout-minutes: 75
     steps:

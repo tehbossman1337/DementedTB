@@ -28,7 +28,8 @@ def mac_script(app, wait_pid, swap_from=""):
              f"n=0; while kill -0 {int(wait_pid)} 2>/dev/null && [ $n -lt 120 ]; do sleep 0.5; n=$((n+1)); done"]
     if swap_from:
         lines += [f"rm -rf {q(app + '.old')}",
-                  f"if mv {q(app)} {q(app + '.old')}; then",
+                  f"if [ ! -e {q(app)} ]; then mkdir -p {q(os.path.dirname(app))}; ditto {q(swap_from)} {q(app)}",  # first copy in a new place (e.g. moved into Applications)
+                  f"elif mv {q(app)} {q(app + '.old')}; then",
                   f"  if ditto {q(swap_from)} {q(app)}; then rm -rf {q(app + '.old')}",
                   f"  else rm -rf {q(app)}; mv {q(app + '.old')} {q(app)}; echo \"$(date '+%Y-%m-%d %H:%M:%S') update copy failed, kept the old version\" >> {log}; fi",
                   "fi",

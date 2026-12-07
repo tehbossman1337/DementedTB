@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 import os
 
-from . import config, db, notify
+from . import tls, config, db, notify
 
 MATCH_STATES = ("unmatched", "matched", "suggested", "rejected")
 # What a bot post is, beyond plain success (Valor, Refract, Polar, Stellar and friends word these differently)
@@ -678,7 +678,7 @@ def lookup_price(url):
     if not re.match(r"^https://", url or ""):
         return None
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (DementedToolbox price lookup)", "Accept": "text/html"})
-    body = urllib.request.urlopen(req, timeout=12).read(800_000).decode("utf-8", "replace")
+    body = urllib.request.urlopen(req, context=tls.context(), timeout=12).read(800_000).decode("utf-8", "replace")
     for rx in (r'"price"\s*:\s*"?(\d+(?:\.\d{1,2})?)', r'property="(?:og|product):price:amount"\s+content="(\d+(?:\.\d{1,2})?)"',
                r'content="(\d+(?:\.\d{1,2})?)"\s+property="(?:og|product):price:amount"', r'itemprop="price"\s+content="(\d+(?:\.\d{1,2})?)"'):
         m = re.search(rx, body)

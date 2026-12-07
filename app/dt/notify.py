@@ -7,7 +7,7 @@ import threading
 import urllib.error
 import urllib.request
 
-from . import config, db
+from . import tls, config, db
 from .parsers import STATUS_LABEL
 
 EVENTS = [("placed", "Order placed"), ("shipped", "Shipped"), ("delayed", "Delayed"), ("out_for_delivery", "Out for delivery"), ("delivered", "Delivered"),
@@ -25,7 +25,7 @@ def post_webhook(url, payload, timeout=10):
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST",
                                  headers={"Content-Type": "application/json", "User-Agent": "DementedToolbox (local app)"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, context=tls.context(), timeout=timeout) as r:
             return "ok" if r.status < 300 else f"HTTP {r.status}"
     except urllib.error.HTTPError as e:
         return f"HTTP {e.code}"

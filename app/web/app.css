@@ -263,7 +263,7 @@ input[type=checkbox].ck:checked:after{content:"";position:absolute;left:5px;top:
 @media (max-width:1180px){.ib-grid{grid-template-columns:180px 300px 1fr}}
 .ib-ordbar{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:11px 24px;border-bottom:1px solid var(--line);font-size:13px;color:var(--muted)}.ib-ordbar b{color:var(--text);font-weight:600}
 .ib-boxes button.ib-fold{padding-left:22px;font-size:13px}.ib-fl{display:inline-block;border:1px solid var(--line2);border-radius:5px;padding:0 5px;margin-right:6px;font-size:11px;color:var(--muted)}
-.pill.delayed i{background:#f97316}.pill.delayed{color:#fdba74}
+.pill.delayed i{background:var(--orange,#f97316)}.pill.delayed{color:#fdba74}
 
 .photo-btn{background:none;border:0;padding:0;cursor:pointer;border-radius:10px;display:block}
 .photo-btn:hover .pb{outline:2px solid var(--acc);outline-offset:1px}
@@ -274,3 +274,30 @@ input[type=checkbox].ck:checked:after{content:"";position:absolute;left:5px;top:
 .raf .when{font-variant-numeric:tabular-nums}
 .raf.won{opacity:.75}
 .raf.late .when{color:var(--red)}
+
+/* ---------- accessibility & appearance (Settings → Appearance) */
+:focus-visible{outline:2px solid var(--accent2);outline-offset:2px;border-radius:6px}
+.nav:focus-visible,.grp:focus-visible,tr[tabindex]:focus-visible{outline-offset:-2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+html.cb-rg{--green:#56b4e9;--red:#e69f00;--amber:#f0e442;--blue:#0072b2;--orange:#d55e00;--violet:#cc79a7}
+html.cb-by{--blue:#d946ef;--amber:#fb7185;--green:#2dd4bf;--red:#ef4444;--orange:#f43f5e;--violet:#a3e635}
+html.hc{--bg:#000;--side:#000;--card:#07070a;--card2:#0d0d12;--line:#5d5d75;--line2:#8a8aa3;--input:#000;--text:#fff;--muted:#d4d5e2;--dim:#b3b4c6}
+html.hc .pill,html.hc .btn,html.hc .inp,html.hc .sel{border-color:#9a9ab4}
+html.hc .muted,html.hc .note,html.hc .small{color:var(--muted)}
+html.rm *,html.rm *::before,html.rm *::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+html.icons .pill i{display:none}
+html.icons .pill::before{font-size:12px;font-weight:700;width:12px;text-align:center;content:"•"}
+html.icons .pill.placed::before{content:"○";color:var(--blue)}
+html.icons .pill.shipped::before,html.icons .pill.out_for_delivery::before{content:"➜";color:var(--amber)}
+html.icons .pill.delayed::before{content:"!";color:var(--orange,#f97316)}
+html.icons .pill.delivered::before,html.icons .pill.matched::before{content:"✓";color:var(--green)}
+html.icons .pill.cancelled::before,html.icons .pill.refunded::before,html.icons .pill.partially_cancelled::before,html.icons .pill.rejected::before{content:"✕";color:var(--red)}
+html.icons .pill.suggested::before{content:"?";color:var(--violet)}
+.upd-screen{position:fixed;inset:0;z-index:90;background:var(--bg);display:grid;place-items:center;text-align:center}
+.upd-screen .box{width:min(440px,90vw)}
+.upd-screen h1{font-size:24px;margin:18px 0 6px}
+.prog.big{height:10px;margin:18px 0 8px}
+@keyframes pulse{from{opacity:.45}to{opacity:1}}
+.tag.ai{background:linear-gradient(90deg,#6d28d9,#db2777);color:#fff;border:0}
+.aibox{padding:10px 12px;border:1px solid var(--line2);border-radius:10px;margin:0 0 12px;background:var(--card2)}

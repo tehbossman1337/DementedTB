@@ -46,11 +46,16 @@ jobs:
         with:
           name: DementedToolbox-Setup
           path: installer_out/DementedToolbox-Setup.exe
+      - name: TLS in this build
+        run: python -c "import sys; sys.path.insert(0, 'app'); from dt import tls; print(tls.status())"
       - name: Publish release (so the app can update itself)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "build-${{ github.run_number }}" installer_out/DementedToolbox-Setup.exe --title "Build ${{ github.run_number }}" --notes "Automatic build ${{ github.run_number }}" --latest
+          NOTES: ${{ github.event.head_commit.message }}
+        run: |
+          $n = if ($env:NOTES) { ($env:NOTES -split "`n")[0] } else { "Automatic build ${{ github.run_number }}" }
+          gh release create "build-${{ github.run_number }}" installer_out/DementedToolbox-Setup.exe --title "Build ${{ github.run_number }}" --notes "$n" --latest
 
   update-test:
     # Installs the new Setup on a clean Windows machine, opens the app, updates it in-app and checks it comes back with its data.
@@ -84,6 +89,15 @@ jobs:
           - { runner: macos-15-intel, arch: intel }
     runs-on: ${{ matrix.runner }}
     continue-on-error: ${{ matrix.arch == 'intel' }}
+    env:
+      # Optional: add these repository secrets to sign with your Apple Developer ID and notarize (no Gatekeeper warning).
+      # Without them the app is signed ad-hoc, as before.
+      MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+      MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+      MAC_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -99,6 +113,16 @@ jobs:
           if [ -n "$LICENSE_PUBKEY" ]; then printf '%s' "$(echo "$LICENSE_PUBKEY" | xargs)" > app/dt/license_pub.txt; fi
       - name: Self-test
         run: python tests/selftest.py
+      - name: Build the Apple Intelligence helper
+        continue-on-error: true
+        run: |
+          X=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1); [ -n "$X" ] && sudo xcode-select -s "$X"; xcodebuild -version || true
+          T=$([ "${{ matrix.arch }}" = intel ] && echo x86_64 || echo arm64)-apple-macos13.0
+          xcrun swiftc -O -parse-as-library -target "$T" app/ai_helper/main.swift -o app/ai_helper/dt-ai
+          app/ai_helper/dt-ai --check || true
+          if xcrun --show-sdk-path | grep -q "MacOSX2[6-9]\|MacOSX[3-9][0-9]"; then echo "built with the macOS 26+ SDK: Foundation Models included"; else echo "older SDK: helper built without Foundation Models (answers 'not available')"; fi
+      - name: TLS in this build
+        run: python -c "import sys; sys.path.insert(0, 'app'); from dt import tls; print(tls.status())"
       - name: Build app
         run: |
           extra=()
@@ -109,7 +133,27 @@ jobs:
           mv dist/DementedToolbox.app "dist/Demented Toolbox.app"
           /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 'Demented Toolbox'" "dist/Demented Toolbox.app/Contents/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 'Demented Toolbox'" "dist/Demented Toolbox.app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.0.${{ github.run_number }}" "dist/Demented Toolbox.app/Contents/Info.plist"
-          codesign --force --deep --sign - "dist/Demented Toolbox.app"
+          [ -x app/ai_helper/dt-ai ] && cp app/ai_helper/dt-ai "dist/Demented Toolbox.app/Contents/MacOS/dt-ai"
+      - name: Sign the app
+        run: |
+          APP="dist/Demented Toolbox.app"
+          if [ -n "$MAC_CERT_P12" ] && [ -n "$MAC_SIGN_IDENTITY" ]; then
+            KC="$RUNNER_TEMP/sign.keychain-db"; KP="$(uuidgen)"
+            security create-keychain -p "$KP" "$KC"; security set-keychain-settings -lut 21600 "$KC"; security unlock-keychain -p "$KP" "$KC"
+            echo "$MAC_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+            security import "$RUNNER_TEMP/cert.p12" -P "$MAC_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KC"; rm -f "$RUNNER_TEMP/cert.p12"
+            security set-key-partition-list -S apple-tool:,apple: -k "$KP" "$KC" >/dev/null
+            security list-keychain -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+            # sign inside-out: every library and helper, then the app itself, with the hardened runtime notarization requires
+            find "$APP/Contents" -type f \( -name "*.so" -o -name "*.dylib" -o -perm -u+x \) ! -path "*/MacOS/DementedToolbox" -print0 | \
+              xargs -0 -I{} codesign --force --timestamp --options runtime --entitlements app/mac/entitlements.plist --sign "$MAC_SIGN_IDENTITY" "{}" 2>/dev/null || true
+            codesign --force --timestamp --options runtime --entitlements app/mac/entitlements.plist --sign "$MAC_SIGN_IDENTITY" "$APP"
+            codesign --verify --deep --strict --verbose=2 "$APP"
+            echo "SIGNED=1" >> "$GITHUB_ENV"
+          else
+            echo "No Developer ID secrets: signing ad-hoc (users right-click → Open the first time)"
+            codesign --force --deep --sign - "$APP"
+          fi
       - name: Smoke-test the packaged app
         run: '"dist/Demented Toolbox.app/Contents/MacOS/DementedToolbox" --check || { tail -40 "$HOME/Library/Application Support/DementedToolbox/app.log"; exit 1; }'
       - name: Make the .dmg
@@ -119,6 +163,13 @@ jobs:
             hdiutil create -volname "Demented Toolbox" -srcfolder dmg -ov -format UDZO "DementedToolbox-mac-${{ matrix.arch }}.dmg" && break
             sleep 10; [ $i = 5 ] && exit 1
           done
+      - name: Notarize the .dmg
+        if: env.SIGNED == '1' && env.APPLE_ID != ''
+        run: |
+          D="DementedToolbox-mac-${{ matrix.arch }}.dmg"
+          codesign --force --timestamp --sign "$MAC_SIGN_IDENTITY" "$D"
+          xcrun notarytool submit "$D" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait --timeout 30m
+          xcrun stapler staple "$D" && xcrun stapler validate "$D"
       - name: Install, open and update test
         run: ./tests/e2e/mac_test.sh "DementedToolbox-mac-${{ matrix.arch }}.dmg" e2e_out_mac
       - if: always()

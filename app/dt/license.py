@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-from . import config, db
+from . import tls, config, db
 
 DEFAULT_URL = "http://127.0.0.1:8787"
 _state = {"error": "", "checked": 0, "lock": threading.Lock()}
@@ -107,7 +107,7 @@ def _http(method, url, body, timeout=12):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json", "User-Agent": "DementedToolbox"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, context=tls.context(), timeout=timeout) as r:
             return json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
         try:

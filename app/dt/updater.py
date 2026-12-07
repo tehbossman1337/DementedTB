@@ -29,7 +29,8 @@ def _open(url, token="", accept="application/vnd.github+json", timeout=30):
     h = {"User-Agent": "DementedToolbox", "Accept": accept}
     if token:
         h["Authorization"] = f"Bearer {token}"
-    return urllib.request.build_opener(_NoAuthOnRedirect).open(urllib.request.Request(url, headers=h), timeout=timeout)
+    from . import tls
+    return urllib.request.build_opener(_NoAuthOnRedirect, urllib.request.HTTPSHandler(context=tls.context())).open(urllib.request.Request(url, headers=h), timeout=timeout)
 
 
 def repo():
@@ -56,7 +57,12 @@ def check(token=""):
         return {"ok": False, "error": f"Unrecognised release tag {tag}"}
     asset = pick_asset(rel.get("assets", []))
     return {"ok": True, "current": build_info.BUILD, "latest": latest, "tag": tag, "update": latest > build_info.BUILD and bool(asset),
-            "url": asset["url"] if asset else "", "size": asset["size"] if asset else 0, "notes": rel.get("body", "")}
+            "url": asset["url"] if asset else "", "size": asset["size"] if asset else 0, "notes": _remember_notes(rel.get("body", ""))}
+
+
+def _remember_notes(n):
+    STATE["notes"] = n or ""
+    return n
 
 
 def pick_asset(assets, plat=None, machine=None):
@@ -112,6 +118,7 @@ def install():
         db.snapshot("pre-update")
     except Exception:
         pass
+    remember_update()
     # The installer (and the app it relaunches) must NOT inherit this process's PyInstaller environment: a relaunched copy that sees
     # these variables thinks it is a child of the old, now-replaced install and crashes on start. Hand it a clean environment instead.
     env = {k: v for k, v in os.environ.items() if not (k.startswith("_PYI") or k in ("_MEIPASS2", "PYTHONHOME", "PYTHONPATH", "TCL_LIBRARY", "TK_LIBRARY"))}
@@ -129,20 +136,68 @@ def install():
     return {"ok": True}
 
 
+def mac_target(app):
+    """Where the updated app goes. Normally right where it is (Applications, another folder, or an external drive). If it runs from
+    somewhere it can't replace itself — the disk image, a read-only drive, or macOS's App Translocation copy — it goes into Applications
+    (or ~/Applications when that isn't writable). '' if nowhere works."""
+    if not app:
+        return ""
+    name = os.path.basename(app)
+    parent = os.path.dirname(app)
+    stuck = "/AppTranslocation/" in app or not os.access(parent, os.W_OK) or (os.path.exists(app) and not os.access(app, os.W_OK))
+    if not stuck:
+        return app
+    for d in ("/Applications", os.path.expanduser("~/Applications")):
+        try:
+            os.makedirs(d, exist_ok=True)
+        except OSError:
+            continue
+        if os.access(d, os.W_OK):
+            return os.path.join(d, name)
+    return ""
+
+
+def remember_update(notes=""):
+    """So the reopened app can say 'Updated to build N'."""
+    try:
+        c = db.connect()
+        try:
+            db.put(c, "update_from", str(build_info.BUILD))
+            db.put(c, "update_notes", (notes or STATE.get("notes") or "")[:1500])
+        finally:
+            c.close()
+    except Exception:
+        pass
+
+
+def update_note():
+    c = db.connect()
+    try:
+        frm = db.get(c, "update_from")
+        if not frm:
+            return {}
+        notes = db.get(c, "update_notes")
+        db.put(c, "update_from", "")
+        if str(frm) == str(build_info.BUILD):
+            return {"failed": True}
+        return {"from": int(frm) if frm.isdigit() else frm, "to": build_info.BUILD, "notes": notes}
+    finally:
+        c.close()
+
+
 def install_mac():
     """Open the downloaded .dmg, copy the new app out of it, then quit; a helper swaps the app bundle once this copy has closed and reopens it."""
     from . import relaunch
     from .desktop import mac_bundle
-    app = mac_bundle()
+    app = mac_target(mac_bundle())
     if not app:
-        return {"ok": False, "error": "Updating only works in the installed app. The file is at " + STATE["path"]}
-    if not os.access(os.path.dirname(app), os.W_OK):
-        return {"ok": False, "error": f"The app can't replace itself in {os.path.dirname(app)}. Open the downloaded file and drag the app to Applications: " + STATE["path"]}
+        return {"ok": False, "error": "Updating needs a folder the app can write to. Open the downloaded file and drag the app to Applications: " + STATE["path"]}
     STATE["phase"] = "installing"
     try:
         db.snapshot("pre-update")
     except Exception:
         pass
+    remember_update()
     mnt = tempfile.mkdtemp(prefix="dt-dmg-")
     stage = tempfile.mkdtemp(prefix="dt-update-")
     try:

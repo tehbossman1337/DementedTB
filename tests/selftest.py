@@ -769,5 +769,44 @@ _p = _ar.export_logs(_c12)
 check("logs export has no private details", os.path.exists(_p) and "23.44.12.9" not in open(_p, encoding="utf-8").read())
 check("Discord status line shows checkouts and hit rate", _pz.line({"success": 12, "failed": 4, "rate": 0.75}) == "12 checkouts · 75% hit rate" and _pz.settings(_c12)["arsenal"] is False)
 
+# batch 4: updates, Mac install location, TLS, Apple Intelligence (with a stand-in model), backups from the sign-in screen
+from dt import updater as _up4, tls as _tls, ai as _ai, build_info as _bi4, relaunch as _rl4
+import tempfile as _tf4, json as _js4
+_d4 = _tf4.mkdtemp()
+_ro = os.path.join(_d4, "ro"); os.makedirs(os.path.join(_ro, "Demented Toolbox.app")); os.chmod(_ro, 0o555)
+if os.geteuid() != 0:
+    check("Mac update moves a stuck copy into Applications", _up4.mac_target(os.path.join(_ro, "Demented Toolbox.app")).endswith("Applications/Demented Toolbox.app"))
+check("Mac update keeps an app in a writable folder (external drive) where it is", _up4.mac_target(os.path.join(_d4, "Demented Toolbox.app")) == os.path.join(_d4, "Demented Toolbox.app"))
+check("Mac update moves a translocated copy", _up4.mac_target("/private/var/folders/x/AppTranslocation/ABC/d/Demented Toolbox.app").endswith("Applications/Demented Toolbox.app"))
+os.chmod(_ro, 0o755)
+_ms4 = _rl4.mac_script("/Applications/Demented Toolbox.app", 4242, "/tmp/dt-update-x/Demented Toolbox.app")
+check("mac helper installs fresh when the app isn't there yet", "if [ ! -e" in _ms4)
+if os.name != "nt":
+    import subprocess as _sp4
+    _f4 = _tf4.NamedTemporaryFile("w", suffix=".sh", delete=False); _f4.write(_ms4); _f4.close()
+    check("mac helper still valid shell", _sp4.run(["sh", "-n", _f4.name]).returncode == 0)
+_up4.STATE["notes"] = "Faster tracker"
+_up4.remember_update()
+_c13 = _d3.connect(); _c13.execute("UPDATE settings SET value='1' WHERE key='update_from'"); _c13.commit(); _c13.close()
+_n4 = _up4.update_note()
+check("after an update the app says what changed once", _n4.get("from") == 1 and _n4.get("to") == _bi4.BUILD and _n4.get("notes") == "Faster tracker" and _up4.update_note() == {}, _n4)
+_up4.remember_update()
+check("a failed update is reported", _up4.update_note() == {"failed": True})
+check("TLS context is TLS 1.2+ and reports post-quantum support honestly", _tls.context().minimum_version >= __import__("ssl").TLSVersion.TLSv1_2 and isinstance(_tls.status()["post_quantum"], bool))
+_mail = "Hi Jesse, thanks for shopping. Your order 7731-22 is confirmed. Bashful Bunny x1. Total $36.40"
+_fake = lambda p: {"available": True, "is_order": True, "retailer": "Jellycat", "order_number": "7731-22", "status": "placed", "product": "Bashful Bunny", "qty": 1, "total": "36.40", "tracking": "1Z999"}
+_g = _ai.extract("Jellycat <x@jellycat.com>", "Thanks", _mail, _fake)
+check("AI answer is checked against the email (made-up tracking dropped)", _g and _g["order_number"] == "7731-22" and _g["total"] == 36.40 and _g["tracking"] == "", _g)
+check("AI order number not in the email is thrown away", _ai.extract("a", "b", "no numbers here", lambda p: dict(_fake(p), order_number="999999"))["order_number"] == "")
+_c13 = _d3.connect()
+_c13.execute("INSERT INTO attention(message_id,account,sender,subject,reason,snippet,guess,created_at,body) VALUES('ai-1','me@icloud.com','Jellycat <x@jellycat.com>','Thanks','no order number found','',' Jellycat',?,?)", (_d3.now(), _mail)); _c13.commit()
+check("Sweep mailboxes attaches AI-found suggestions", _ai.sweep(runner=_fake) >= 1 and _js4.loads(_c13.execute("SELECT ai FROM attention WHERE message_id='ai-1'").fetchone()[0])["order_number"] == "7731-22")
+_c13.execute("INSERT INTO orders(retailer,order_number,status,created_at,updated_at) VALUES('Jellycat','7731-22','placed','x','x')"); _c13.commit()
+_oid4 = _c13.execute("SELECT id FROM orders WHERE order_number='7731-22'").fetchone()[0]
+check("AI fills a missing product and total, marked AI-filled", _ai.fill(_c13, _oid4, "Jellycat", "Thanks", _mail, _fake) == ["product", "total"]
+      and _c13.execute("SELECT ai_fields, product FROM orders WHERE id=?", (_oid4,)).fetchone()[:] == ("product,total", "Bashful Bunny"))
+check("Apple Intelligence is off and unavailable off-Mac", not _ai.active(_c13) and (sys.platform == "darwin" or not _ai.status(_c13)["supported"]))
+check("backups can be listed and restored from the sign-in screen", "/api/snapshots" in S.OPEN and "/api/snapshots/restore" in S.OPEN)
+
 print(f"{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

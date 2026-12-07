@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlparse
 from . import (inbox, stats, desktop, arsenal, backup, build_info, config, db, delivery, discord, license as lic, inventory, logs, mail, notify, orders, parsers, presence, profiles, updater)
 
 GET, POST = {}, {}
-OPEN = {"/api/window/show", "/api/diag", "/api/version", "/api/license/status", "/api/license/activate", "/api/license/server", "/api/clientlog"}
+OPEN = {"/api/window/show", "/api/diag", "/api/snapshots", "/api/snapshots/restore", "/api/version", "/api/license/status", "/api/license/activate", "/api/license/server", "/api/clientlog"}
 
 
 def get(path):
@@ -340,6 +340,46 @@ def _(c, b):
 @post("/api/attention/resolve")
 def _(c, b):
     return {"ok": True, "resolved": mail.resolve_attention(c, int(b["id"]), b.get("ignore"))}
+
+
+@get("/api/ai/status")
+def _(c, q):
+    from . import ai, tls
+    return {**ai.status(c), "disclaimer": ai.DISCLAIMER, "tls": tls.status()}
+
+
+@post("/api/ai/enable")
+def _(c, b):
+    from . import ai
+    if b.get("on") and not ai.status(c)["supported"]:
+        raise ValueError(ai.status(c)["reason"])
+    db.put(c, "ai.enabled", "1" if b.get("on") else "0")
+    return ai.status(c)
+
+
+@post("/api/ai/sweep")
+def _(c, b):
+    from . import ai
+    if not ai.active(c):
+        raise ValueError("Turn on Apple Intelligence in Settings first")
+    threading.Thread(target=ai.sweep, kwargs={"limit": 60}, daemon=True).start()
+    return {"ok": True}
+
+
+@post("/api/attention/apply_ai")
+def _(c, b):
+    """Add the order Apple Intelligence found in a waiting email (after you looked at it)."""
+    a = c.execute("SELECT * FROM attention WHERE id=?", (int(b["id"]),)).fetchone()
+    g = json.loads((a["ai"] if a else "") or "{}")
+    if not g.get("order_number") or not (g.get("retailer") or a["guess"]):
+        raise ValueError("Apple Intelligence didn't find an order number in this email")
+    ev = {"retailer": g.get("retailer") or a["guess"], "order_number": g["order_number"].upper(), "status": g.get("status") or "placed", "total": g.get("total"),
+          "tracking": g.get("tracking") or "", "items": [{"name": g["product"], "qty": g.get("qty") or 1, "price": 0}] if g.get("product") else []}
+    _, oid = orders.apply_event(c, ev, account=a["account"], manual=True, announce=False)
+    c.execute("UPDATE orders SET ai_fields='found' WHERE id=?", (oid,))
+    c.commit()
+    mail.resolve_attention(c, a["id"])
+    return {"ok": True, "id": oid}
 
 
 @post("/api/attention/add")
@@ -679,7 +719,7 @@ def _(c, q):
 
 
 PREFS = {"mail.scan_junk": "0", "tracker.sort": "order_date", "appearance.cb": "none", "appearance.contrast": "0", "appearance.scale": "100",
-         "appearance.motion": "0", "arsenal.price_lookup": "0", "updates.auto": "1"}
+         "appearance.motion": "0", "appearance.icons": "0", "arsenal.price_lookup": "0", "updates.auto": "1", "ai.enabled": "0"}
 
 
 @get("/api/prefs")
@@ -1060,6 +1100,11 @@ def _(c, q):
 @post("/api/update/download")
 def _(c, b):
     return updater.start_download(b.get("url", ""), db.get(c, "github_token"), int(b.get("size") or 0))
+
+
+@get("/api/update/note")
+def _(c, q):
+    return updater.update_note()
 
 
 @post("/api/update/install")

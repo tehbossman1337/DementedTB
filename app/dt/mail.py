@@ -4,6 +4,7 @@ import email
 import imaplib
 import re
 import socket
+import sys
 import threading
 import time
 from datetime import datetime
@@ -11,7 +12,7 @@ from email import policy
 from email.header import decode_header, make_header
 from email.utils import getaddresses, parseaddr
 
-from . import db, notify, orders, parsers
+from . import tls, db, notify, orders, parsers
 
 PROVIDERS = {
     "icloud": {"label": "iCloud Mail", "host": "imap.mail.me.com", "hint": "Use an app-specific password from account.apple.com (Sign-In and Security), with your @icloud.com address."},
@@ -135,7 +136,7 @@ def set_enabled(c, aid, on):
 
 def login(acct):
     try:
-        M = imaplib.IMAP4_SSL(acct["host"], int(acct.get("port") or 993), timeout=25)
+        M = imaplib.IMAP4_SSL(acct["host"], int(acct.get("port") or 993), ssl_context=tls.context(), timeout=25)
     except (OSError, socket.timeout) as e:
         raise MailError(f"Couldn't reach {acct['host']}: {e}")
     try:
@@ -348,6 +349,13 @@ def process_message(c, mid, msg, mailbox, excs, own, announce=True):
             if caught > 7 * 86400 and ev["status"] in ("delivered", "cancelled", "refunded"):
                 announce = False  # old news: only alert while the order is still in progress
         outcome, oid = orders.apply_event(c, ev, account=recipient(msg, mailbox), announce=announce)
+        if oid and (not ev.get("items") or not ev.get("total")) and db.get(c, "ai.enabled", "0") == "1":
+            try:
+                from . import ai
+                if ai.active(c):
+                    ai.fill(c, oid, sender, subject, body)
+            except Exception:
+                pass
         c.execute("INSERT OR REPLACE INTO processed VALUES(?,?,?,?,?)", (mid, mailbox, ev["retailer"], outcome, db.now()))
         c.execute("UPDATE attention SET resolved=1 WHERE message_id=? AND resolved=0", (mid,))  # it was waiting before the reader learned this format
         return "order"
@@ -588,6 +596,12 @@ def sync_all(full=False, account_id=None, announce=True):
         SYNC["stats"] = total
     finally:
         SYNC["running"] = False
+    if total.get("attention") and sys.platform == "darwin":
+        try:
+            from . import ai
+            threading.Thread(target=ai.sweep, kwargs={"limit": 15}, daemon=True).start()  # does nothing unless you turned Apple Intelligence on
+        except Exception:
+            pass
     return total
 
 

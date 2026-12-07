@@ -30,6 +30,8 @@ if os.environ.get("SEED", "1") == "1":
     arsenal.ingest_message(c, {"id": "3", "timestamp": "2026-11-01T15:00:00+00:00", "author": {"username": "Polar"}, "embeds": [{"title": "Order held for review", "fields": [{"name": "Product", "value": "Journey Together ETB"}, {"name": "Site", "value": "Target"}, {"name": "Price", "value": "$49.99"}]}]}, "c1")
     arsenal.ingest_message(c, {"id": "4", "timestamp": "2026-11-07T16:00:00+00:00", "author": {"username": "valor"}, "embeds": [{"title": "Payment Declined", "fields": [{"name": "Product", "value": "X"}, {"name": "Site", "value": "Target"}]}]}, "c1")
     arsenal.ingest_message(c, {"id": "5", "timestamp": "2026-11-07T17:00:00+00:00", "author": {"username": "Nebula"}, "embeds": [{"title": "Task finished", "description": "jane@x.com via 1.2.3.4:8080"}]}, "c1")
+    if os.environ.get("UPDATED") == "1":
+        db.put(c, "update_from", "41"); db.put(c, "update_notes", "Raffles page and bulk edit")
     from dt import raffles
     raffles.add(c, {"retailer": "Target", "product": "Phantasmal Flames Ultra Premium Collection", "deadline": time.strftime("%Y-%m-%d 23:59", time.localtime(time.time() + 86400 * 2))}, "<raf1>", "me@icloud.com", "You won the drawing!", announce=False)
 # a local stand-in for iCloud's mail server, so the Inbox page has real mail to show

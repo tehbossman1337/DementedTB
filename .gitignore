@@ -5,3 +5,4 @@ license-server/data/
 dist/
 build/
 *.spec
+app/ai_helper/dt-ai

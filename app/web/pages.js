@@ -74,7 +74,7 @@ function drawOrders() {
   const sel = TR.sel; for (const id of [...sel]) if (!TR.data.orders.some(o => o.id === id)) sel.delete(id);
   const cell = (c, o) => ({
     photo: `<td><button class="photo-btn" data-photo="${o.id}" title="Add or change the photo" aria-label="Change photo">${pbadge(o)}</button></td>`,
-    product: `<td class="p"><div class="pcell">${TR.cols.photo ? '' : pbadge(o)}<span>${esc(o.product || '(no product)')}</span></div></td>`, order: `<td class="mono">${esc(o.order_number)}</td>`,
+    product: `<td class="p"><div class="pcell">${TR.cols.photo ? '' : pbadge(o)}<span>${esc(o.product || '(no product)')}${o.ai_fields ? ` <span class="tag ai">${o.ai_fields === 'found' ? 'AI-found' : 'AI-filled'}</span>` : ''}</span></div></td>`, order: `<td class="mono">${esc(o.order_number)}</td>`,
     price: `<td style="font-weight:600">${money(o.total)}</td>`, account: `<td class="mono">${esc(o.account || '—')}</td>`, retailer: `<td>${esc(o.retailer)}</td>`,
     status: `<td>${pill(o.status, o.status_label)}</td>`, date: `<td>${fdate(o.order_date)}</td>`, tracking: `<td class="mono">${trackLink(o)}</td>`, qty: `<td>${o.qty}</td>`
   }[c[0]]);
@@ -171,7 +171,7 @@ async function orderDrawer(id) {
   const o = await act(() => api('/api/orders/detail?id=' + id)); if (!o) return;
   const full = TR.data.orders.find(x => x.id === id) || o;
   openDrawer(`<div class="row"><h2 style="margin:0;flex:1">Order ${esc(o.order_number)}</h2><button class="iconbtn" data-dclose>${icon('x', 18)}</button></div>
-    <div class="row" style="margin:14px 0"><button class="photo-btn" id="d-photo" title="Add or change the photo" aria-label="Change photo">${pbadge(full)}</button><div><b>${esc(o.retailer)}</b><div class="muted small">${esc(o.product || 'No product read')}</div></div><span style="margin-left:auto">${pill(o.status, TR.data.statuses[o.status])}</span></div>
+    <div class="row" style="margin:14px 0"><button class="photo-btn" id="d-photo" title="Add or change the photo" aria-label="Change photo">${pbadge(full)}</button><div><b>${esc(o.retailer)}</b><div class="muted small">${esc(o.product || 'No product read')}${o.ai_fields ? ` <span class="tag ai" title="${o.ai_fields === 'found' ? 'Found by Apple Intelligence' : 'Filled in by Apple Intelligence: ' + esc(o.ai_fields)}">${o.ai_fields === 'found' ? 'AI-found' : 'AI-filled'}</span>` : ''}</div></div><span style="margin-left:auto">${pill(o.status, TR.data.statuses[o.status])}</span></div>
     <div class="kv"><span>Total</span><span>${money(o.total)}${o.subtotal != null || o.tax != null || o.shipping != null ? `<span class="muted small" style="display:block">${[o.subtotal != null && 'items ' + money(o.subtotal), o.tax != null && 'tax ' + money(o.tax), o.shipping != null && (o.shipping ? 'shipping ' + money(o.shipping) : 'free shipping')].filter(Boolean).join(' · ')}</span>` : ''}</span><span>Ordered</span><span>${fdate(o.order_date)}</span><span>Account</span><span class="mono">${esc(o.account || '—')}</span>
       <span>Tracking</span><span class="mono">${trackLink(o)} ${o.carrier ? `<span class="muted">· ${esc(o.carrier)}</span>` : ''}</span>${o.delivery_detail ? `<span>Carrier says</span><span>${esc(o.delivery_detail)}</span>` : ''}${o.eta ? `<span>Expected</span><span>${esc(o.eta)}</span>` : ''}${o.last_scan || o.track_checked ? `<span>Carrier checks</span><span class="small">${o.last_scan ? 'Last scan ' + fdt(o.last_scan) : 'No scans yet'}${o.track_checked ? ' · checked ' + fdt(o.track_checked) : ''}</span>` : ''}
       ${o.ship_to ? `<span>Ships to</span><span>${esc(o.ship_to)}</span>` : ''}
@@ -202,6 +202,7 @@ PAGES.attention = async function (v) {
    ${items.length ? items.map(a => `<div class="card" data-id="${a.id}"><div class="row"><div style="flex:1;min-width:0"><div class="t" style="font-weight:600;font-size:16px">${esc(a.subject || '(no subject)')}</div>
      <div class="muted small" style="margin-top:3px">${esc(a.sender)} · ${fdt(a.created_at)}${a.guess ? ` · looks like ${esc(a.guess)}` : ''}</div></div><span class="pill"><i style="background:var(--amber)"></i>${esc(a.reason)}</span></div>
      <p class="small muted" style="margin:12px 0;white-space:pre-wrap;line-height:1.5">${esc((a.snippet || '').slice(0, 300))}</p>
+     ${(() => { let g = {}; try { g = JSON.parse(a.ai || '{}'); } catch (x) { } return g.order_number ? `<div class="aibox"><span class="tag ai">AI-found</span> ${esc(g.retailer || a.guess || '')} order <b class="mono">${esc(g.order_number)}</b>${g.product ? ' · ' + esc(g.product) : ''}${g.total ? ' · ' + money(g.total) : ''} · ${esc((TR.data && TR.data.statuses[g.status]) || g.status)} <button class="btn sm p" data-aiadd style="margin-left:8px">Add this order</button></div>` : ''; })()}
      <div class="row wrap"><button class="btn p sm" data-add>Add as order</button><button class="btn sm" data-rule>Always treat as…</button><button class="btn sm" data-ign="sender">Ignore this sender</button><button class="btn sm" data-ign="domain">Ignore this website</button><button class="btn sm ghost" data-dis>Dismiss</button></div></div>`).join('')
      : '<div class="empty plain">Nothing needs your attention.</div>'}${rulesCard}</div>`;
   const ruleModal = a => modal(`<h2>Always treat as a retailer</h2><p>${a ? `Emails from <b>${esc(a.sender)}</b>` : 'Emails from a sender or website'} will be read as the retailer you pick. Waiting emails it covers are re-read right away.</p>
@@ -221,6 +222,7 @@ PAGES.attention = async function (v) {
     $('[data-dis]', card).onclick = () => done(() => api('/api/attention/resolve', { id: a.id }));
     $$('[data-ign]', card).forEach(b => b.onclick = async () => { const r = await act(() => api('/api/attention/resolve', { id: a.id, ignore: b.dataset.ign })); if (r) { toast(r.resolved > 1 ? `Ignored from now on · cleared ${r.resolved} waiting emails` : 'Ignored from now on'); pollShell(); refreshPage(); } });
     $('[data-rule]', card).onclick = () => ruleModal(a);
+    const aiadd = $('[data-aiadd]', card); if (aiadd) aiadd.onclick = () => done(() => api('/api/attention/apply_ai', { id: a.id }), 'Order added');
     $('[data-add]', card).onclick = async () => {
       TR.data = TR.data || await loadTracking();
       const m = (a.snippet + ' ' + a.subject).match(/(?:order|#)\s*#?\s*([A-Z0-9][A-Z0-9-]{5,24})/i);

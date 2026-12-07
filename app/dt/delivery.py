@@ -9,7 +9,7 @@ import urllib.request
 
 from datetime import datetime, timedelta
 
-from . import db, notify, orders
+from . import tls, db, notify, orders
 
 FIRST_CHECK = timedelta(hours=24)  # carriers rarely know a label for the first day; checking sooner just wastes the quota
 
@@ -62,7 +62,7 @@ def _api(path, body, key):
     req = urllib.request.Request(f"{base}/{path}", data=json.dumps(body).encode(), method="POST",
                                  headers={"17token": key, "Content-Type": "application/json", "User-Agent": "DementedToolbox"})
     try:
-        return json.load(urllib.request.urlopen(req, timeout=25))
+        return json.load(urllib.request.urlopen(req, context=tls.context(), timeout=25))
     except urllib.error.HTTPError as e:
         raise RuntimeError("17TRACK didn't accept the key" if e.code in (401, 403) else f"17TRACK answered {e.code}")
     except Exception as e:

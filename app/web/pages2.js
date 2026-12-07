@@ -317,11 +317,26 @@ PAGES.bots = async function (v) {
 /* ================================================================ Settings */
 PAGES.settings = async function (v) {
   const T = S.tok;
-  const s = await api('/api/settings'), L = s.license;
+  const [s, pf, ai] = await Promise.all([api('/api/settings'), api('/api/prefs'), api('/api/ai/status')]); const L = s.license;
   if (T !== S.tok) return;
   const kinds = s.exception_kinds;
   const exp = L.expires ? new Date(L.expires * 1000).toLocaleDateString() : 'never';
   v.innerHTML = `<div class="page" style="max-width:1100px"><div class="ph"><div><h1>Settings</h1><p>Demented Toolbox ${esc(s.version)} · build ${s.build}</p></div></div>
+   <div class="card" id="ap-card"><h3>Appearance</h3><p>Colors, contrast and size. These apply right away and stay on the sign-in screen too.</p>
+     <div class="col2"><div class="fld"><label class="f" for="ap-cb">Color vision</label><select class="sel" id="ap-cb"><option value="none">Standard colors</option><option value="rg" ${pf['appearance.cb'] === 'rg' ? 'selected' : ''}>Red-green friendly (protanopia / deuteranopia)</option><option value="by" ${pf['appearance.cb'] === 'by' ? 'selected' : ''}>Blue-yellow friendly (tritanopia)</option></select></div>
+     <div class="fld"><label class="f" for="ap-sz">Text size: <b id="ap-szv">${pf['appearance.scale']}%</b></label><input type="range" id="ap-sz" min="90" max="150" step="10" value="${pf['appearance.scale']}" style="width:100%" aria-valuetext="${pf['appearance.scale']} percent"></div></div>
+     <label class="tog"><span class="sw"><input type="checkbox" id="ap-hc" ${pf['appearance.contrast'] === '1' ? 'checked' : ''}><i></i></span>High contrast</label>
+     <label class="tog"><span class="sw"><input type="checkbox" id="ap-rm" ${pf['appearance.motion'] === '1' ? 'checked' : ''}><i></i></span>Reduce motion</label>
+     <label class="tog"><span class="sw"><input type="checkbox" id="ap-ic" ${pf['appearance.icons'] === '1' ? 'checked' : ''}><i></i></span>Show status icons (✓ ✕ ➜), not just colors</label>
+     <div class="note">Everything works with the keyboard: Tab moves between controls, Enter opens a row, Esc closes a dialog. Screen readers get labels for icon buttons and announcements for messages.</div></div>
+   <div class="card"><h3>Updates</h3><p>Toolbox checks for a new build when it opens and every 15 minutes, and asks before installing.</p>
+     <label class="tog"><span class="sw"><input type="checkbox" id="up-auto" ${pf['updates.auto'] !== '0' ? 'checked' : ''}><i></i></span>Check for updates automatically</label>
+     <div class="row" style="margin-top:6px"><button class="btn sm" id="up-now">Check now</button></div></div>
+   <div class="card"><h3>Apple Intelligence <span class="tag">Mac · optional</span></h3><p>When an order email doesn't match any reader, Apple's on-device model can read it. Suggestions land in Needs attention as <b>AI-found</b>; gaps it fills on an order are marked <b>AI-filled</b>.</p>
+     ${ai.supported ? `<label class="tog"><span class="sw"><input type="checkbox" id="ai-on" ${ai.enabled ? 'checked' : ''}><i></i></span>Use Apple Intelligence for emails the readers can't place</label>
+       <div class="row" style="margin-top:6px"><button class="btn sm" id="ai-sweep" ${ai.enabled ? '' : 'disabled'}>Sweep mailboxes</button><span class="note" style="margin-left:10px">Reads what's waiting in Needs attention.</span></div>`
+       : `<div class="note">${esc(ai.reason)}</div>`}</div>
+   <div class="card"><h3>Connection security</h3><p>${esc(ai.tls.note)}</p><div class="note mono">${esc(ai.tls.openssl)}</div></div>
    <div class="card"><h3>Discord status</h3><p>Shows <b>Playing Demented Toolbox</b> on your Discord profile while the app is open, with how long it's been running. Needs the Discord desktop app on the same machine — the browser version can't be reached.</p>
      <label class="tog" style="margin-bottom:12px"><span class="sw"><input type="checkbox" id="pr-en" ${s.presence.enabled ? 'checked' : ''}><i></i></span>Show Demented Toolbox on my Discord profile</label>
      <label class="tog" style="margin-bottom:14px"><span class="sw"><input type="checkbox" id="pr-ct" ${s.presence.counts ? 'checked' : ''}><i></i></span>Include my order counts</label>
@@ -355,6 +370,16 @@ PAGES.settings = async function (v) {
    <div class="card red"><h3>Fresh start</h3><p>Erases everything in the app — orders, email accounts, webhooks, checkouts, settings — and leaves it like a new install. Your license stays signed in.</p>
      <label class="f">Type <b style="color:var(--text)">FRESH START</b> to confirm</label><div class="row"><input class="inp" id="fs-c" style="max-width:400px"><button class="btn danger" id="fs-go" disabled>Erase everything</button></div></div></div>`;
   const post = (p, b, m) => act(() => api(p, b), m);
+  const ap = async () => { const p = await api('/api/prefs', { 'appearance.cb': $('#ap-cb').value, 'appearance.scale': $('#ap-sz').value, 'appearance.contrast': $('#ap-hc').checked ? '1' : '0', 'appearance.motion': $('#ap-rm').checked ? '1' : '0', 'appearance.icons': $('#ap-ic').checked ? '1' : '0' }); applyAppearance(p); };
+  $('#ap-cb').onchange = ap; $('#ap-hc').onchange = ap; $('#ap-rm').onchange = ap; $('#ap-ic').onchange = ap;
+  $('#ap-sz').oninput = e => { $('#ap-szv').textContent = e.target.value + '%'; e.target.setAttribute('aria-valuetext', e.target.value + ' percent'); }; $('#ap-sz').onchange = ap;
+  $('#up-auto').onchange = e => api('/api/prefs', { 'updates.auto': e.target.checked ? '1' : '0' });
+  $('#up-now').onclick = () => checkUpdates();
+  const aion = $('#ai-on'); if (aion) aion.onchange = async e => {
+    if (e.target.checked && !await confirmBox('Turn on Apple Intelligence?', esc(ai.disclaimer), 'Turn on')) { e.target.checked = false; return; }
+    const r = await act(() => api('/api/ai/enable', { on: e.target.checked })); if (!r) e.target.checked = !e.target.checked; refreshPage();
+  };
+  const aisw = $('#ai-sweep'); if (aisw) aisw.onclick = async () => { if (await act(() => api('/api/ai/sweep', {}))) toast('Sweeping — suggestions appear in Needs attention'); };
   const pres = () => post('/api/settings/presence', { enabled: $('#pr-en').checked, counts: $('#pr-ct').checked, arsenal: $('#pr-ar').checked, client_id: $('#pr-id').value });
   $('#pr-en').onchange = pres; $('#pr-ct').onchange = pres; $('#pr-ar').onchange = pres; $('#pr-id').onchange = pres;
   $('#lg-go').onclick = async e => { const r = await busy(e.currentTarget, () => post('/api/logs/export', { hide_emails: $('#lg-h').checked })); if (r) { toast('Saved to ' + r.path); api('/api/open_folder', {}); } };

@@ -9,7 +9,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import arsenal, db
+from . import tls, arsenal, db
 
 API = "https://discord.com/api/v10"
 STATE = {"running": False, "last": "", "error": "", "watching": 0, "added": 0}
@@ -32,7 +32,7 @@ def api(token, path, params=None, retries=3):
     for attempt in range(retries):
         req = urllib.request.Request(url, headers={"Authorization": "Bot " + token, "User-Agent": "DiscordBot (https://localhost, 1.0)"})
         try:
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with urllib.request.urlopen(req, context=tls.context(), timeout=15) as r:
                 return json.loads(r.read() or b"null")
         except urllib.error.HTTPError as e:
             body = e.read() or b"{}"

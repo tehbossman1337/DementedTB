@@ -64,19 +64,30 @@ function toast(msg, isErr) {
 
 /* ---------- modal / drawer / menu */
 function modal(html, { wide = false, onMount, onClose } = {}) {
-  const ov = $('#overlay'); ov.innerHTML = `<div class="modal ${wide ? 'wide' : ''}">${html}</div>`; ov.classList.remove('hidden');
-  const close = () => { ov.classList.add('hidden'); ov.innerHTML = ''; onClose && onClose(); };
+  const ov = $('#overlay');
+  if (ov._close && !ov.classList.contains('hidden')) ov._close(true);  // a dialog replacing another still settles the first (no stuck confirmations)
+  const back = document.activeElement;
+  ov.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" tabindex="-1">${html}</div>`; ov.classList.remove('hidden');
+  const m = $('.modal', ov), h = $('h2', m); if (h) { h.id = 'mdl-t' + Date.now(); m.setAttribute('aria-labelledby', h.id); }
+  let done = false;
+  const close = replaced => {
+    if (done) return; done = true;
+    if (!replaced) { ov.classList.add('hidden'); ov.innerHTML = ''; ov._close = null; }
+    try { onClose && onClose(); } catch (x) { console.error(x); }
+    if (!replaced && back && back.focus && document.contains(back)) back.focus();
+  };
   ov.onmousedown = e => { if (e.target === ov) close(); };
   ov._close = close;
-  $$('[data-close]', ov).forEach(b => b.onclick = close);
-  onMount && onMount($('.modal', ov), close);
+  $$('[data-close]', ov).forEach(b => b.onclick = () => close());
+  onMount && onMount(m, close);
+  setTimeout(() => { if (!m.isConnected || m.contains(document.activeElement)) return; const f = $('input:not([disabled]):not([type=hidden]), select, textarea, .btn.p, .btn', m); (f || m).focus(); }, 30);
   return close;
 }
 const closeModal = () => { const ov = $('#overlay'); ov._close && ov._close(); };
 function confirmBox(title, text, okLabel = 'Confirm', danger = false) {
   return new Promise(res => {
     modal(`<h2>${esc(title)}</h2><p>${text}</p><div class="mfoot"><button class="btn" data-close>Cancel</button><button class="btn ${danger ? 'danger' : 'p'}" id="cok">${esc(okLabel)}</button></div>`,
-      { onMount: (m, close) => { $('#cok', m).onclick = () => { close(); res(true); }; $$('[data-close]', m).forEach(b => b.addEventListener('click', () => res(false))); } });
+      { onMount: (m, close) => { $('#cok', m).onclick = () => { res(true); close(); }; }, onClose: () => res(false) });  // Esc, backdrop or another dialog = Cancel
   });
 }
 function openDrawer(html, onMount) {
@@ -94,7 +105,16 @@ function menu(ev, items) {
   m.onclick = e => { const b = e.target.closest('button'); if (b) { m.remove(); items[+b.dataset.i].fn(); } };
 }
 document.addEventListener('click', () => { $$('.menu').forEach(m => m.remove()); const bp = $('#bellpanel'); if (!bp.classList.contains('hidden') && !event.target.closest('#bellpanel')) bp.classList.add('hidden'); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); closeDrawer(); } });
+document.addEventListener('keydown', e => {
+  const ov = $('#overlay'), open = ov && !ov.classList.contains('hidden');
+  if (e.key === 'Escape') { if ($$('.menu').length) { $$('.menu').forEach(m => m.remove()); return; } if (open) closeModal(); else closeDrawer(); return; }
+  if (e.key === 'Tab' && open) {  // keep keyboard focus inside the open dialog
+    const f = $$('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea, a[href], [tabindex="0"]', ov).filter(x => x.offsetParent !== null);
+    if (!f.length) return; const i = f.indexOf(document.activeElement);
+    if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+  }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('tr[tabindex], .item[tabindex], [role=button][tabindex]')) { e.preventDefault(); e.target.click(); }
+});
 
 const busy = async (btn, fn) => { const old = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; try { return await fn(); } finally { btn.disabled = false; btn.innerHTML = old; } };
 const pickFiles = (accept, multiple = true) => new Promise(res => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = multiple; i.onchange = () => res([...i.files]); i.click(); });
@@ -209,6 +229,13 @@ async function checkUpdates() {
   if (!r) return;
   if (!r.ok) { toast(r.error, true); if (/token|private|No release/i.test(r.error)) tokenModal(); return; }
   if (!r.update) return toast(`You're up to date (build ${r.current}).`);
+  updateModal(r);
+}
+function installScreen(text) {  // the whole window, so nothing gets clicked while the new version is put in place
+  let s = $('#upd-screen'); if (!s) { s = document.createElement('div'); s.id = 'upd-screen'; s.className = 'upd-screen'; document.body.appendChild(s); }
+  s.innerHTML = `<div class="box"><div class="logo" style="margin:auto;width:56px;height:56px">${LOGO}</div><h1>Installing update…</h1><p class="muted">${esc(text)}</p><div class="prog big"><i style="width:100%;animation:pulse 1.2s ease-in-out infinite alternate"></i></div><p class="small muted">Don't turn off your computer. Demented Toolbox reopens on its own.</p></div>`;
+}
+function updateModal(r) {
   modal(`<h2>Update available</h2><p>Build ${r.latest} is ready (you have ${r.current}). Your data is never touched by an update.</p>${r.notes ? `<p class="small muted">${esc(r.notes).slice(0, 400)}</p>` : ''}
     <div class="prog hidden" id="up-p"><i></i></div><div class="small muted" id="up-t"></div>
     <div class="mfoot"><button class="btn" data-close>Later</button><button class="btn p" id="up-go">Download & install</button></div>`, {
@@ -217,8 +244,8 @@ async function checkUpdates() {
         e.target.disabled = true; await api('/api/update/download', { url: r.url, size: r.size }); $('#up-p', m).classList.remove('hidden');
         const t = setInterval(async () => {
           const s = await api('/api/update/status');
-          $('#up-p i', m).style.width = (s.total ? s.done / s.total * 100 : 5) + '%'; $('#up-t', m).textContent = s.phase === 'downloading' ? `Downloading… ${Math.round(s.done / 1048576)} MB` : s.phase;
-          if (s.phase === 'ready') { clearInterval(t); $('#up-t', m).textContent = 'Installing — the app will restart.'; api('/api/update/install', {}); }
+          $('#up-p i', m).style.width = (s.total ? s.done / s.total * 100 : 5) + '%'; $('#up-t', m).textContent = s.phase === 'downloading' ? `Downloading… ${Math.round(s.done / 1048576)}${s.total ? ' of ' + Math.round(s.total / 1048576) : ''} MB${s.total ? ` (${Math.round(s.done / s.total * 100)}%)` : ''}` : s.phase === 'ready' ? 'Downloaded' : s.phase;
+          if (s.phase === 'ready') { clearInterval(t); closeModal(); installScreen(navigator.userAgent.includes('Mac') ? 'Swapping in the new version.' : 'The installer is running — a small window shows its progress.'); const x = await api('/api/update/install', {}).catch(e => ({ ok: false, error: e.message })); if (x && x.ok === false) { $('#upd-screen').remove(); toast(x.error, true); } }
           if (s.phase === 'error') { clearInterval(t); $('#up-t', m).textContent = s.error; }
         }, 600);
       };
@@ -242,7 +269,7 @@ async function showLock(msg) {
     <div class="fld"><label class="f">This computer's name</label><input class="inp" id="ldev" value="${esc(st.device_name)}"></div>
     <div id="lerr" class="err hidden" style="text-align:center"></div>
     <button class="btn p" id="lgo" style="width:100%;justify-content:center;padding:13px;margin-top:6px">Activate</button>
-    <div class="row" style="justify-content:center;margin-top:16px"><button class="btn sm ghost" id="lsrv">License server: ${esc(st.server)}</button></div></div>`;
+    <div class="row" style="justify-content:center;margin-top:16px;gap:8px;flex-wrap:wrap"><button class="btn sm ghost" id="lsrv">License server: ${esc(st.server)}</button><button class="btn sm ghost" id="lrst">Restore a backup…</button></div></div>`;
   $$('[data-win]', L).forEach(b => b.onclick = () => { const a = window.pywebview && window.pywebview.api; if (a) a[{ min: 'minimize', x: 'close' }[b.dataset.win]](); });
   const key = $('#lk', L);
   key.oninput = () => { let v = key.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (v.startsWith('DT')) v = v.slice(2); v = v.slice(0, 20); key.value = v ? 'DT-' + (v.match(/.{1,5}/g) || []).join('-') : ''; };
@@ -255,6 +282,19 @@ async function showLock(msg) {
   };
   $('#lgo', L).onclick = () => submit(false);
   key.onkeydown = e => { if (e.key === 'Enter') submit(false); }; key.focus();
+  $('#lrst', L).onclick = async () => {  // data missing after a reinstall or a bad day: put a snapshot back before signing in
+    const d = await api('/api/snapshots').catch(e => ({ items: [], error: e.message }));
+    const sum = n => [n.mail_accounts && `${n.mail_accounts} inbox${n.mail_accounts > 1 ? 'es' : ''}`, n.orders && `${n.orders} orders`, n.checkouts && `${n.checkouts} checkouts`, n.inv_items && `${n.inv_items} items`].filter(Boolean).join(' · ') || 'empty';
+    modal(`<h2>Restore a backup</h2><p>Puts your orders, email accounts and everything else back the way they were. What's there now is saved first, so this can be undone. Your license sign-in is kept.</p>
+      ${d.items.length ? `<div class="tbl-wrap" style="max-height:300px;overflow:auto"><table class="t"><tbody>${d.items.map((x, i) => `<tr><td>${new Date(x.time * 1000).toLocaleString()}</td><td class="muted small">${sum(x.counts)}</td><td style="text-align:right"><button class="btn sm" data-rs="${i}">Restore</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="note">No backups were found on this computer.</div>'}
+      <div class="mfoot"><button class="btn" data-close>Close</button></div>`, {
+      onMount: m => $$('[data-rs]', m).forEach(b => b.onclick = async () => {
+        const x = d.items[+b.dataset.rs];
+        if (!await confirmBox('Restore this backup?', `Everything goes back to ${new Date(x.time * 1000).toLocaleString()} (${sum(x.counts)}).`, 'Restore', true)) return;
+        const r = await act(() => api('/api/snapshots/restore', { path: x.path })); if (r) { toast('Backup restored'); lockOpen = false; L.classList.add('hidden'); startApp(); }
+      })
+    });
+  };
   $('#lsrv', L).onclick = () => modal(`<h2>License server</h2><p>The address of the server that checks license keys. You only change this if the seller gave you a different one.</p>
     <div class="fld"><input class="inp" id="surl" value="${esc(st.server)}"></div><div class="mfoot"><button class="btn" data-close>Cancel</button><button class="btn p" id="ssave">Save</button></div>`,
     { onMount: m => $('#ssave', m).onclick = async () => { const r = await act(() => api('/api/license/server', { url: $('#surl', m).value })); if (r) { closeModal(); lockOpen = false; L.classList.add('hidden'); showLock(); } } });

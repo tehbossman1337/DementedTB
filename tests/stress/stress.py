@@ -25,6 +25,7 @@ def phase(name):
     return P()
 N = lambda n: max(1, int(n * A.scale))
 
+print("data:", TMP, flush=True)
 _fs, fport = FI.start(); FI.patch_login(mail, fport)
 ls = LS.make_server(0); threading.Thread(target=ls.serve_forever, daemon=True).start()
 lc = LS.db(); KEY = LS.make_license(lc, "Stress", "member", 365); lc.close()
@@ -118,50 +119,55 @@ with phase("arsenal: re-ingest (duplicates)"):
 GETS = ["/api/shell", "/api/tracking", "/api/stats/stick", "/api/raffles", "/api/attention", "/api/mail/accounts", "/api/webhooks", "/api/notifications",
         "/api/arsenal/checkouts", "/api/arsenal/attention", "/api/arsenal/lists", "/api/arsenal/logs", "/api/settings", "/api/prefs", "/api/inv/dashboard",
         "/api/inv/items", "/api/inv/sales", "/api/inv/receipts", "/api/inv/tax", "/api/snapshots", "/api/ai/status", "/api/diag", "/api/inbox/state"]
-lat, errs, stop = {}, [], threading.Event()
-def writer():
-    i = 0
-    while not stop.is_set():
-        cc = db.connect()
-        try:
-            arsenal.ingest_message(cc, {"id": f"w{i}", "timestamp": "2026-12-01T10:00:00+00:00", "author": {"username": "Valor"}, "embeds": [{"title": "Successful Checkout", "fields": [{"name": "Product", "value": f"Live {i}"}, {"name": "Price", "value": "$9.99"}]}]}, "live")
-            FI.add(FI.make("Walmart.com <help@walmart.com>", f"Order number: 77{i:09d}", f"Order number: 77{i:09d}\nThing\nTotal $5.00"), "Walmart")
-        finally:
-            cc.close()
-        i += 1; time.sleep(0.05)
-def syncer():
-    while not stop.is_set():
-        mail.sync_all(full=False, announce=False); time.sleep(0.5)
-def clicker(seed):
-    rnd = random.Random(seed)
-    for _ in range(N(60)):
-        p = rnd.choice(GETS)
-        try:
-            st, body, dt = call(p, timeout=60)
-            lat.setdefault(p, []).append(dt)
-            if st != 200 or (isinstance(body, dict) and body.get("error")):
-                errs.append(f"{p}: {st} {str(body)[:120]}")
-        except Exception as e:
-            errs.append(f"{p}: {e}")
-        if rnd.random() < 0.15:  # some writes too
-            ids = [r[0] for r in db.connect().execute("SELECT id FROM orders ORDER BY random() LIMIT 3")]
-            st, body, _ = call("/api/orders/bulk", {"ids": ids, "fields": {"carrier": rnd.choice(["UPS", "FedEx", "USPS"])}})
-            if st != 200:
-                errs.append(f"bulk: {st} {body}")
-with phase("load: 12 people clicking while mail and bot posts arrive"):
-    bg = [threading.Thread(target=writer, daemon=True), threading.Thread(target=syncer, daemon=True)]
-    [t.start() for t in bg]
-    ths = [threading.Thread(target=clicker, args=(s,)) for s in range(12)]
-    [t.start() for t in ths]; [t.join() for t in ths]
-    stop.set(); [t.join(timeout=60) for t in bg]
-    allt = sorted(x for v in lat.values() for x in v)
-    p95 = allt[int(len(allt) * 0.95)] if allt else 0
-    slow = {p: round(sorted(v)[int(len(v) * 0.95)], 2) for p, v in lat.items() if v and sorted(v)[int(len(v) * 0.95)] > 3}
-    REPORT["requests"] = len(allt); REPORT["p50"] = round(statistics.median(allt), 3) if allt else 0; REPORT["p95"] = round(p95, 3)
-    REPORT["slowest"] = sorted(((p, round(max(v), 2)) for p, v in lat.items()), key=lambda x: -x[1])[:5]
-    print(f"   {len(allt)} requests · median {REPORT['p50']}s · p95 {REPORT['p95']}s · slowest {REPORT['slowest'][:3]}", flush=True)
-    check("no errors under load", not errs, errs[:5])
-    check("95% of requests answer within 3s under load", p95 < 3, slow)
+def load(label, people, clicks, sync_every, post_every, p95_max):
+    lat, errs, stop = {}, [], threading.Event()
+    def writer():
+        i = 0
+        while not stop.is_set():
+            cc = db.connect()
+            try:
+                arsenal.ingest_message(cc, {"id": f"w{label}{i}", "timestamp": "2026-12-01T10:00:00+00:00", "author": {"username": "Valor"}, "embeds": [{"title": "Successful Checkout", "fields": [{"name": "Product", "value": f"Live {i}"}, {"name": "Price", "value": "$9.99"}]}]}, "live")
+                FI.add(FI.make("Walmart.com <help@walmart.com>", f"Order number: 7{len(label)}{i:09d}", f"Order number: 7{len(label)}{i:09d}\nThing\nTotal $5.00"), "Walmart")
+            finally:
+                cc.close()
+            i += 1; stop.wait(post_every)
+    def syncer():
+        while not stop.is_set():
+            mail.sync_all(full=False, announce=False); stop.wait(sync_every)
+    def clicker(seed):
+        rnd = random.Random(seed)
+        for _ in range(clicks):
+            p = rnd.choice(GETS)
+            try:
+                st, body, dt = call(p, timeout=120)
+                lat.setdefault(p, []).append(dt)
+                if st != 200 or (isinstance(body, dict) and body.get("error")):
+                    errs.append(f"{p}: {st} {str(body)[:120]}")
+            except Exception as e:
+                errs.append(f"{p}: {e}")
+            if rnd.random() < 0.15:  # some writes too
+                cc = db.connect(); ids = [r[0] for r in cc.execute("SELECT id FROM orders ORDER BY random() LIMIT 3")]; cc.close()
+                st, body, _ = call("/api/orders/bulk", {"ids": ids, "fields": {"carrier": rnd.choice(["UPS", "FedEx", "USPS"])}})
+                if st != 200:
+                    errs.append(f"bulk: {st} {body}")
+    with phase(label):
+        bg = [threading.Thread(target=writer, daemon=True), threading.Thread(target=syncer, daemon=True)]
+        [t.start() for t in bg]
+        ths = [threading.Thread(target=clicker, args=(s,)) for s in range(people)]
+        [t.start() for t in ths]; [t.join() for t in ths]
+        stop.set(); [t.join(timeout=120) for t in bg]
+        allt = sorted(x for v in lat.values() for x in v)
+        p95 = allt[int(len(allt) * 0.95)] if allt else 0
+        res = {"requests": len(allt), "p50": round(statistics.median(allt), 3) if allt else 0, "p95": round(p95, 3),
+               "slowest": sorted(((p, round(max(v), 2)) for p, v in lat.items()), key=lambda x: -x[1])[:5]}
+        REPORT[label] = res
+        print(f"   {res['requests']} requests · median {res['p50']}s · p95 {res['p95']}s · slowest {res['slowest'][:3]}", flush=True)
+        check(f"{label}: no errors", not errs, errs[:5])
+        check(f"{label}: 95% of requests within {p95_max}s", p95 < p95_max, res["slowest"])
+# a heavy day: you plus a couple of open pages, mail checked every few seconds, bot posts every 0.2s
+load("load: you using the app while mail and bot posts pour in", 3, N(80), 3, 0.2, 2)
+# far past real use: 12 clients hammering while mail sync never stops. Must not break; slower is expected.
+load("extreme: 12 clients while mail sync never stops", 12, N(60), 0.2, 0.05, 15)
 
 # ------------------------------------------------------------------ 4. raffles, bulk edits, deletes at volume
 with phase("bulk: raffles, edits, deletes"):

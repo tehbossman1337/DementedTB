@@ -549,11 +549,15 @@ def _(c, b):
 def _(c, q):
     f = {k: v[0] for k, v in q.items()}
     allrows = arsenal.list_checkouts(c)
-    rows = arsenal.filtered(c, f)
+    rows = arsenal.filtered(c, f, allrows)
     extra = arsenal.order_rows(c, f)  # tracker orders no bot reported
     rows = sorted(rows + extra, key=lambda r: r["ts"] or "", reverse=True)
     ls = arsenal.lists(c, archived=True)
-    return {"items": rows, "stats": arsenal.stats(rows), "from_orders": len(extra), "show_orders": (f.get("orders") or "1") != "0",
+    try:
+        limit = max(50, int(f.get("limit") or 300))
+    except ValueError:
+        limit = 300
+    return {"items": rows[:limit], "total": len(rows), "stats": arsenal.stats(rows), "from_orders": len(extra), "show_orders": (f.get("orders") or "1") != "0",
             "retailers": sorted({r["retailer"] for r in allrows if r["retailer"]} | {r["retailer"] for r in extra}, key=str.lower),
             "bots": sorted({r["bot"] for r in allrows if r["bot"]} | {b["name"] for b in ls["bots"]}, key=str.lower),
             "proxies": sorted({r["proxy_list"] for r in allrows if r["proxy_list"]} | {p["name"] for p in ls["proxy_lists"]}, key=str.lower),

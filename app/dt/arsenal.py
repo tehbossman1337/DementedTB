@@ -568,8 +568,8 @@ def ingest_message(c, m, channel_id):
 
 
 # ------------------------------------------------------------------ stats / filters
-def filtered(c, f):
-    rows = list_checkouts(c)
+def filtered(c, f, rows=None):
+    rows = list(rows) if rows is not None else list_checkouts(c)
     q = (f.get("q") or "").lower()
     if q:
         rows = [r for r in rows if q in " ".join(str(r.get(k) or "") for k in ("product", "order_number", "bot", "profile", "store", "email", "proxy_list", "size")).lower()]
@@ -663,7 +663,8 @@ def attention(c):
     suggested = [r for r in rows if r["match_status"] == "suggested"]
     unpriced = [r for r in rows if r["price"] is None and r["status"] != "cancelled"]
     unsupported = db.rows(c, "SELECT webhook_name, COUNT(*) n, MAX(ts) last FROM arsenal_logs WHERE dismissed=0 GROUP BY webhook_name ORDER BY n DESC")
-    return {"review": review, "suggested": suggested, "unpriced": unpriced, "unsupported": unsupported, "suggestions": price_suggestions(c, unpriced),
+    return {"review": review[:100], "suggested": suggested[:100], "unpriced": unpriced[:100], "unsupported": unsupported, "suggestions": price_suggestions(c, unpriced)[:50],
+            "totals": {"review": len(review), "suggested": len(suggested), "unpriced": len(unpriced)},
             "count": len(review) + len(suggested) + len(unpriced) + len(unsupported)}
 
 

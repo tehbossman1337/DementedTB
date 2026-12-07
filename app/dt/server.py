@@ -1158,8 +1158,9 @@ class H(BaseHTTPRequestHandler):
 
 class _Srv(ThreadingHTTPServer):
     """On Windows SO_REUSEADDR lets two programs share one port, so right after an update the new app could attach to the port of the
-    dying old one and every request hung. Bind exclusively instead."""
-    allow_reuse_address = False
+    dying old one and every request hung. Bind exclusively instead. On Mac/Linux SO_REUSEADDR only skips the TIME_WAIT left by the closed
+    copy (two listeners still can't share the port), and without it the updated app landed on the next port and the single-copy check missed it."""
+    allow_reuse_address = os.name != "nt"
     daemon_threads = True
 
     def server_bind(self):

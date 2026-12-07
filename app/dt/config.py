@@ -17,8 +17,11 @@ if os.environ.get("DT_DATA"):
     DATA_DIR = os.environ["DT_DATA"]
 elif os.name == "nt":
     DATA_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "DementedToolbox")
+elif sys.platform == "darwin":
+    DATA_DIR = os.path.join(os.path.expanduser("~"), "Library", "Application Support", "DementedToolbox")
 else:
     DATA_DIR = os.path.join(os.path.expanduser("~"), ".demented-toolbox")
+MAC = sys.platform == "darwin"
 os.makedirs(DATA_DIR, exist_ok=True)
 DB_PATH = os.path.join(DATA_DIR, "toolbox.db")
 

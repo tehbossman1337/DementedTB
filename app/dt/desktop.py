@@ -18,9 +18,13 @@ def settings(c):
         v = db.get(c, "desktop." + k, "")
         if v != "":
             out[k] = v in ("1", "true", "True")
-    out["start_with_windows"] = run_key_present() if os.name == "nt" else out["start_with_windows"]
+    if os.name == "nt":
+        out["start_with_windows"] = run_key_present()
+    elif sys.platform == "darwin":
+        out["start_with_windows"] = os.path.isfile(_agent())
     out["tray_available"] = STATE["tray"]
     out["windows"] = os.name == "nt"
+    out["mac"] = sys.platform == "darwin"
     return out
 
 
@@ -30,7 +34,43 @@ def save(c, b):
             db.put(c, "desktop." + k, "1" if b[k] else "0")
     if "start_with_windows" in b and os.name == "nt":
         set_run_key(bool(b["start_with_windows"]))
+    elif "start_with_windows" in b and sys.platform == "darwin":
+        set_login_item(bool(b["start_with_windows"]))
     return settings(c)
+
+
+# ---------------------------------------------------------------- macOS: open at login (a per-user LaunchAgent, no admin needed)
+def _agent():
+    return os.path.join(os.path.expanduser("~"), "Library", "LaunchAgents", "com.dementedtoolbox.app.plist")
+
+
+def mac_bundle():
+    """/Applications/Demented Toolbox.app when running from the packaged app."""
+    if not getattr(sys, "frozen", False):
+        return ""
+    p = os.path.abspath(sys.executable)
+    for _ in range(4):
+        p = os.path.dirname(p)
+        if p.endswith(".app"):
+            return p
+    return ""
+
+
+def set_login_item(on):
+    path = _agent()
+    if not on:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return
+    app = mac_bundle()
+    if not app:
+        raise ValueError("Open at login only works in the installed app")
+    import plistlib
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        plistlib.dump({"Label": "com.dementedtoolbox.app", "ProgramArguments": ["/usr/bin/open", "-a", app, "--args", "--autostart"], "RunAtLoad": True}, f)
 
 
 def _exe():
@@ -69,6 +109,11 @@ def refresh_run_key():
             set_run_key(True)
         except OSError:
             pass
+    elif sys.platform == "darwin" and os.path.isfile(_agent()) and mac_bundle():
+        try:
+            set_login_item(True)
+        except (OSError, ValueError):
+            pass
 
 
 def _icon_image():
@@ -87,7 +132,10 @@ def _icon_image():
 
 
 def start_tray(log=lambda m: None):
-    """Run the tray icon on its own thread. Returns True if it is up."""
+    """Run the tray icon on its own thread. Returns True if it is up. Windows only: on a Mac the menu-bar icon would need the main thread,
+    which the window owns, and the Dock icon already keeps the app at hand."""
+    if os.name != "nt":
+        return False
     try:
         import pystray
     except Exception as e:

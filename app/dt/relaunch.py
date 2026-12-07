@@ -13,7 +13,42 @@ PS_KILL = ("Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'msedgewe
 
 
 def exe_path():
+    if sys.platform == "darwin":
+        from .desktop import mac_bundle
+        return mac_bundle()
     return os.path.join(os.path.dirname(sys.executable), "DementedToolbox.exe") if getattr(sys, "frozen", False) else ""
+
+
+def mac_script(app, wait_pid, swap_from=""):
+    """sh text: wait for wait_pid to exit, optionally replace the app bundle with a new one (an update), then reopen it."""
+    import shlex
+    q = shlex.quote
+    log = q(os.path.join(config.DATA_DIR, "app.log"))
+    lines = ["#!/bin/sh", f'echo "$(date "+%Y-%m-%d %H:%M:%S") relaunch helper started" >> {log}',
+             f"n=0; while kill -0 {int(wait_pid)} 2>/dev/null && [ $n -lt 120 ]; do sleep 0.5; n=$((n+1)); done"]
+    if swap_from:
+        lines += [f"rm -rf {q(app + '.old')}",
+                  f"if mv {q(app)} {q(app + '.old')}; then",
+                  f"  if ditto {q(swap_from)} {q(app)}; then rm -rf {q(app + '.old')}",
+                  f"  else rm -rf {q(app)}; mv {q(app + '.old')} {q(app)}; echo \"$(date '+%Y-%m-%d %H:%M:%S') update copy failed, kept the old version\" >> {log}; fi",
+                  "fi",
+                  f"xattr -dr com.apple.quarantine {q(app)} 2>/dev/null", f"rm -rf {q(os.path.dirname(swap_from))}"]
+    lines += ["sleep 1", f'echo "$(date "+%Y-%m-%d %H:%M:%S") relaunch helper starting app" >> {log}', f"open -n {q(app)}"]
+    return "\n".join(lines) + "\n"
+
+
+def spawn_mac(app, wait_pid, swap_from=""):
+    if sys.platform != "darwin" or not app:
+        return False
+    try:
+        p = os.path.join(tempfile.gettempdir(), f"dt-relaunch-{os.getpid()}.sh")
+        with open(p, "w") as f:
+            f.write(mac_script(app, wait_pid, swap_from))
+        env = {k: v for k, v in os.environ.items() if not (k.startswith("_PYI") or k in ("_MEIPASS2", "PYTHONHOME", "PYTHONPATH"))}
+        subprocess.Popen(["/bin/sh", p], env=env, cwd="/", start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except Exception:
+        return False
 
 
 def script(exe, wait_pid, kill_pid=0, installer_pid=0, extra_args=""):
@@ -37,6 +72,13 @@ def script(exe, wait_pid, kill_pid=0, installer_pid=0, extra_args=""):
 
 
 def spawn(exe, wait_pid=0, kill_pid=0, installer_pid=0):
+    if sys.platform == "darwin":
+        if spawn_mac(exe, wait_pid or os.getpid()):
+            if kill_pid == os.getpid():
+                import threading
+                threading.Timer(0.5, lambda: os._exit(0)).start()
+            return True
+        return False
     if os.name != "nt" or not exe:
         return False
     try:

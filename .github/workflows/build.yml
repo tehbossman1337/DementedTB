@@ -72,3 +72,62 @@ jobs:
         with:
           name: update-test-output
           path: e2e_out
+
+  mac:
+    # The Mac app (Apple silicon, and Intel where GitHub still offers an Intel Mac), added to the same release as a .dmg.
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-latest, arch: arm64 }
+          - { runner: macos-15-intel, arch: intel }
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.arch == 'intel' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: python -m pip install pyinstaller pywebview cryptography pillow
+      - name: Stamp build number, release feed and license server
+        env:
+          LICENSE_URL: ${{ vars.LICENSE_URL }}
+          LICENSE_PUBKEY: ${{ vars.LICENSE_PUBKEY }}
+        run: |
+          printf 'BUILD = %s\nREPO = "%s"\n' "${{ github.run_number }}" "${{ github.repository }}" > app/dt/build_info.py
+          if [ -n "$LICENSE_URL" ]; then printf '%s' "$(echo "$LICENSE_URL" | xargs)" > app/dt/license_url.txt; fi
+          if [ -n "$LICENSE_PUBKEY" ]; then printf '%s' "$(echo "$LICENSE_PUBKEY" | xargs)" > app/dt/license_pub.txt; fi
+      - name: Self-test
+        run: python tests/selftest.py
+      - name: Build app
+        run: |
+          extra=()
+          [ -f app/dt/license_url.txt ] && extra+=(--add-data "app/dt/license_url.txt:.")
+          [ -f app/dt/license_pub.txt ] && extra+=(--add-data "app/dt/license_pub.txt:.")
+          python -m PyInstaller --noconfirm --windowed --onedir --name DementedToolbox --icon app/app.icns --osx-bundle-identifier com.dementedtoolbox.app \
+            --paths app --add-data "app/web:web" --add-data "app/app.ico:." "${extra[@]}" --collect-all webview app/main.py
+          mv dist/DementedToolbox.app "dist/Demented Toolbox.app"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 'Demented Toolbox'" "dist/Demented Toolbox.app/Contents/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 'Demented Toolbox'" "dist/Demented Toolbox.app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.0.${{ github.run_number }}" "dist/Demented Toolbox.app/Contents/Info.plist"
+          codesign --force --deep --sign - "dist/Demented Toolbox.app"
+      - name: Smoke-test the packaged app
+        run: '"dist/Demented Toolbox.app/Contents/MacOS/DementedToolbox" --check || { tail -40 "$HOME/Library/Application Support/DementedToolbox/app.log"; exit 1; }'
+      - name: Make the .dmg
+        run: |
+          mkdir -p dmg && ditto "dist/Demented Toolbox.app" "dmg/Demented Toolbox.app" && ln -s /Applications dmg/Applications
+          hdiutil create -volname "Demented Toolbox" -srcfolder dmg -ov -format UDZO "DementedToolbox-mac-${{ matrix.arch }}.dmg"
+      - name: Install, open and update test
+        run: ./tests/e2e/mac_test.sh "DementedToolbox-mac-${{ matrix.arch }}.dmg" e2e_out_mac
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-test-output-${{ matrix.arch }}
+          path: e2e_out_mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DementedToolbox-mac-${{ matrix.arch }}
+          path: DementedToolbox-mac-${{ matrix.arch }}.dmg
+      - name: Add to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "build-${{ github.run_number }}" "DementedToolbox-mac-${{ matrix.arch }}.dmg" --clobber

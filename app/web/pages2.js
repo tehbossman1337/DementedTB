@@ -261,7 +261,7 @@ PAGES.settings = async function (v) {
      <div class="row"><label class="tog"><span class="sw"><input type="checkbox" id="lg-h" checked><i></i></span>Hide email addresses</label><button class="btn p" id="lg-go">Export logs…</button></div></div>
    <div class="card"><h3>Backup and move to another computer</h3><p>Export everything to a single file, then import it on the new machine. Email passwords, your Discord bot token and webhook URLs are only included if you set a passphrase.</p>
      <div class="row wrap"><label class="tog"><span class="sw"><input type="checkbox" id="bk-pw"><i></i></span>Include email passwords</label><input class="inp hidden" id="bk-ph" type="password" placeholder="Passphrase (6+ characters)" style="width:260px"><button class="btn p" id="bk-ex">Export backup</button><button class="btn" id="bk-im">Import backup…</button></div></div>
-   <div class="card" id="dk-card"><h3>Windows</h3><p>Keep the app watching your inboxes in the background.</p><div id="dk"><div class="note">Loading…</div></div></div>
+   <div class="card" id="dk-card"><h3>This computer</h3><p>Keep the app watching your inboxes in the background.</p><div id="dk"><div class="note">Loading…</div></div></div>
    <div class="card"><div class="hd"><h3>Restore from a backup</h3><div class="r"><button class="btn sm" id="sn-make">Back up now</button></div></div><p>The app saves a copy of your data every day and before every update, in your app data folder and in Documents › Demented Toolbox › auto-backups. Restoring one replaces what's in the app now; your current data is saved first, so you can undo it.</p>
      <div id="sn-list"><div class="note">Loading…</div></div></div>
    <div class="card"><h3>This device</h3><p>Shown to you if you sign in somewhere else. Your license can be active on one computer at a time.</p>
@@ -301,8 +301,14 @@ PAGES.settings = async function (v) {
   snaps();
   (async () => {
     const box = $('#dk'); if (!box) return; const k = await api('/api/desktop');
-    if (!k.windows) { box.innerHTML = '<div class="note">These options are for the Windows app.</div>'; return; }
     const tg = (id, on, label, sub, dis) => `<label class="tog" style="margin:6px 0;${dis ? 'opacity:.5' : ''}"><span class="sw"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} ${dis ? 'disabled' : ''}><i></i></span><span>${label}${sub ? `<span class="note" style="display:block">${sub}</span>` : ''}</span></label>`;
+    if (k.mac) {
+      $('#dk-card h3').textContent = 'Mac';
+      box.innerHTML = tg('dk-sw', k.start_with_windows, 'Open at login', 'Opens when you log in to your Mac, so your inboxes keep being watched.');
+      $('#dk-sw').onchange = async e => { try { await api('/api/desktop', { start_with_windows: e.target.checked }); toast('Saved'); } catch (x) { e.target.checked = !e.target.checked; toast(x.message, true); } };
+      return;
+    }
+    if (!k.windows) { box.innerHTML = '<div class="note">These options are for the Windows and Mac apps.</div>'; return; }
     box.innerHTML = tg('dk-sw', k.start_with_windows, 'Start with Windows', 'Opens when you sign in to Windows.') +
       tg('dk-sm', k.start_minimized, 'Start minimized to the tray', 'When it opens with Windows, it goes straight to the tray icon.', !k.tray_available) +
       tg('dk-ct', k.close_to_tray, 'Closing the window keeps it running in the tray', 'Right-click the tray icon and choose Quit to fully close it.', !k.tray_available) +

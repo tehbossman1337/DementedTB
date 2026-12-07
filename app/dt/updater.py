@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -53,14 +54,27 @@ def check(token=""):
         latest = int(tag.split("-")[-1])
     except ValueError:
         return {"ok": False, "error": f"Unrecognised release tag {tag}"}
-    asset = next((a for a in rel.get("assets", []) if a["name"].lower().endswith(".exe")), None)
+    asset = pick_asset(rel.get("assets", []))
     return {"ok": True, "current": build_info.BUILD, "latest": latest, "tag": tag, "update": latest > build_info.BUILD and bool(asset),
             "url": asset["url"] if asset else "", "size": asset["size"] if asset else 0, "notes": rel.get("body", "")}
 
 
+def pick_asset(assets, plat=None, machine=None):
+    """The installer for this computer: the Setup .exe on Windows; on a Mac the .dmg for this chip (Apple silicon or Intel)."""
+    import platform
+    plat = plat or sys.platform
+    names = [(a["name"].lower(), a) for a in assets]
+    if plat == "darwin":
+        intel = (machine or platform.machine()).lower() in ("x86_64", "i386")
+        dmgs = [(n, a) for n, a in names if n.endswith(".dmg")]
+        want = [a for n, a in dmgs if ("intel" in n or "x86" in n) == intel]
+        return want[0] if want else None
+    return next((a for n, a in names if n.endswith(".exe")), None)
+
+
 def _download(url, token, size):
     STATE.update(phase="downloading", done=0, total=size, error="")
-    path = os.path.join(tempfile.gettempdir(), "DementedToolbox-Setup.exe")
+    path = os.path.join(tempfile.gettempdir(), "DementedToolbox-mac.dmg" if sys.platform == "darwin" else "DementedToolbox-Setup.exe")
     try:
         with _open(url, token, accept="application/octet-stream", timeout=120) as r, open(path, "wb") as f:
             STATE["total"] = int(r.headers.get("Content-Length") or size or 0)
@@ -89,8 +103,10 @@ def start_download(url, token="", size=0):
 def install():
     if STATE["phase"] != "ready" or not os.path.isfile(STATE["path"]):
         return {"ok": False, "error": "Nothing downloaded yet."}
+    if sys.platform == "darwin":
+        return install_mac()
     if os.name != "nt":
-        return {"ok": False, "error": "Installing only works on Windows. The file is at " + STATE["path"]}
+        return {"ok": False, "error": "Installing only works on Windows and Mac. The file is at " + STATE["path"]}
     STATE["phase"] = "installing"
     try:
         db.snapshot("pre-update")
@@ -110,4 +126,44 @@ def install():
     # The installer no longer starts the app. A helper waits until the installer has finished and this process (and its WebView2 children) is gone,
     # then opens the new version the same way a double-click would.
     relaunch.spawn(relaunch.exe_path(), wait_pid=os.getpid(), kill_pid=os.getpid(), installer_pid=inst.pid)
+    return {"ok": True}
+
+
+def install_mac():
+    """Open the downloaded .dmg, copy the new app out of it, then quit; a helper swaps the app bundle once this copy has closed and reopens it."""
+    from . import relaunch
+    from .desktop import mac_bundle
+    app = mac_bundle()
+    if not app:
+        return {"ok": False, "error": "Updating only works in the installed app. The file is at " + STATE["path"]}
+    if not os.access(os.path.dirname(app), os.W_OK):
+        return {"ok": False, "error": f"The app can't replace itself in {os.path.dirname(app)}. Open the downloaded file and drag the app to Applications: " + STATE["path"]}
+    STATE["phase"] = "installing"
+    try:
+        db.snapshot("pre-update")
+    except Exception:
+        pass
+    mnt = tempfile.mkdtemp(prefix="dt-dmg-")
+    stage = tempfile.mkdtemp(prefix="dt-update-")
+    try:
+        r = subprocess.run(["hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mnt, STATE["path"]], capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            raise RuntimeError("couldn't open the downloaded file: " + (r.stderr or r.stdout).strip()[:200])
+        try:
+            found = [n for n in os.listdir(mnt) if n.endswith(".app")]
+            if not found:
+                raise RuntimeError("the download has no app in it")
+            new = os.path.join(stage, os.path.basename(app))
+            r = subprocess.run(["ditto", os.path.join(mnt, found[0]), new], capture_output=True, text=True, timeout=300)
+            if r.returncode != 0:
+                raise RuntimeError("couldn't copy the new version: " + r.stderr.strip()[:200])
+        finally:
+            subprocess.run(["hdiutil", "detach", mnt, "-force"], capture_output=True, timeout=60)
+    except Exception as e:
+        STATE.update(phase="error", error=f"Update failed: {e}")
+        return {"ok": False, "error": STATE["error"]}
+    if not relaunch.spawn_mac(app, os.getpid(), swap_from=new):
+        STATE.update(phase="error", error="Couldn't start the update helper")
+        return {"ok": False, "error": STATE["error"]}
+    threading.Thread(target=lambda: (time.sleep(1.0), os._exit(0)), daemon=True).start()
     return {"ok": True}

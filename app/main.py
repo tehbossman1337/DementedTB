@@ -193,14 +193,15 @@ def main():
     desktop.refresh_run_key()
     tray = desktop.start_tray(_log)
     hide_at_start = "--autostart" in sys.argv and dset.get("start_minimized") and tray
+    mac_login = "--autostart" in sys.argv and sys.platform == "darwin"  # opened at login on a Mac: start in the Dock
     if "--autostart" in sys.argv:
-        _log(f"started with Windows (minimized={bool(hide_at_start)})")
+        _log(f"started at sign-in (minimized={bool(hide_at_start or mac_login)})")
     for attempt in (1, 2):  # right after an update the previous window may still be shutting down; one calm retry fixes that
         try:
             import webview
             api = WindowApi()
             w = webview.create_window(config.APP_NAME, url, width=1280, height=820, min_size=(980, 640), frameless=True, easy_drag=False,
-                                      background_color="#0a0a0f", js_api=api, minimized=bool(hide_at_start))
+                                      background_color="#0a0a0f", js_api=api, minimized=bool(hide_at_start or mac_login))
             api._window = w
 
             def show(w=w):

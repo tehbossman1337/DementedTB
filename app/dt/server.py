@@ -197,9 +197,9 @@ def _(c, b):
         path, n = os.path.join(folder, f"{base} ({n}){ext}"), n + 1
     with open(path, "wb") as f:
         f.write(data)
-    if b.get("open") and os.name == "nt":
+    if b.get("open"):
         try:
-            os.startfile(path)
+            os.startfile(path) if os.name == "nt" else subprocess.Popen(["open", path]) if sys.platform == "darwin" else None
         except OSError:
             pass
     return {"ok": True, "path": path}

@@ -633,5 +633,17 @@ check("cancelled orders are left out of Arsenal", not any(r["order"]["status"] i
 check("Arsenal order rows can be hidden and respect filters", _ar9.order_rows(_c9, {"orders": "0"}) == [] and _ar9.order_rows(_c9, {"bot": "valor"}) == []
       and all(r["retailer"] == "Walmart" for r in _ar9.order_rows(_c9, {"retailer": "Walmart"})))
 
+# Mac: right download for the chip, and the update helper script is valid shell that swaps the app safely
+from dt import updater as _up, relaunch as _rl2
+_A = [{"name": "DementedToolbox-Setup.exe"}, {"name": "DementedToolbox-mac-arm64.dmg"}, {"name": "DementedToolbox-mac-intel.dmg"}]
+check("update picks the right file per computer", _up.pick_asset(_A, "win32")["name"].endswith(".exe") and _up.pick_asset(_A, "darwin", "arm64")["name"].endswith("arm64.dmg")
+      and _up.pick_asset(_A, "darwin", "x86_64")["name"].endswith("intel.dmg") and _up.pick_asset(_A[:1], "darwin", "arm64") is None)
+_ms = _rl2.mac_script("/Applications/Demented Toolbox.app", 4242, "/tmp/dt-update-x/Demented Toolbox.app")
+check("mac update helper waits, swaps with rollback and reopens", "kill -0 4242" in _ms and "ditto" in _ms and ".old" in _ms and "open -n" in _ms)
+if os.name != "nt":
+    import subprocess as _sp, tempfile as _tf
+    _f = _tf.NamedTemporaryFile("w", suffix=".sh", delete=False); _f.write(_ms); _f.close()
+    check("mac update helper is valid shell", _sp.run(["sh", "-n", _f.name]).returncode == 0)
+
 print(f"{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

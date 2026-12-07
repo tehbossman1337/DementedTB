@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -81,7 +82,13 @@ def test_webhook(c, wid):
 
 
 def toast(title, body):
-    if os.name != "nt" or os.environ.get("DT_NO_TOAST"):
+    if os.environ.get("DT_NO_TOAST"):
+        return
+    if sys.platform == "darwin":  # Notification Center
+        q = lambda s: '"' + str(s).replace("\\", "\\\\").replace('"', '\\"')[:200] + '"'
+        threading.Thread(target=lambda: subprocess.run(["osascript", "-e", f"display notification {q(body)} with title {q(title)}"], timeout=15, capture_output=True), daemon=True).start()
+        return
+    if os.name != "nt":
         return
     def run():
         try:

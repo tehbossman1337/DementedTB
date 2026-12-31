@@ -93,8 +93,51 @@ class Handler(BaseHTTPRequestHandler):
             config.log("ERROR " + self.path + "\n" + tb)
             self._json({"error": "Internal error: " + tb.strip().splitlines()[-1]}, 500)
 
+    # ---- access from the network (the phone); local requests are always allowed ----
+    def _is_local(self):
+        if os.environ.get("DT_FORCE_REMOTE") == "1":
+            return False  # test hook
+        return (self.client_address[0] or "").split("%")[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    def _cookie(self, name):
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, val = part.strip().partition("=")
+            if k == name:
+                return val
+        return ""
+
+    def _gate(self):
+        """Returns True if the request was handled here (blocked/redirected) and the caller should stop."""
+        if self._is_local():
+            return False
+        from . import phone
+        u = urlparse(self.path)
+        c = db.connect()
+        if not phone.enabled(c):
+            self._json({"error": "Phone access is off. Turn it on in Toolbox on your Mac (Settings)."}, 403)
+            return True
+        if u.path == "/api/phone/claim":
+            return False
+        tok = phone.token(c)
+        access = parse_qs(u.query).get("access", [""])[0]
+        if access and phone.token_ok(c, access):
+            self.send_response(303)
+            self.send_header("Set-Cookie", f"dt_access={tok}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax")
+            self.send_header("Location", u.path or "/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return True
+        auth = self.headers.get("Authorization") or ""
+        bearer = auth[7:] if auth.startswith("Bearer ") else ""
+        if phone.token_ok(c, self._cookie("dt_access")) or phone.token_ok(c, bearer):
+            return False
+        self._json({"error": "This device isn't paired. Pair it with the code in Toolbox on your Mac.", "pair": True}, 401)
+        return True
+
     def do_GET(self):
         try:
+            if self._gate():
+                return
             u = urlparse(self.path)
             if u.path.startswith("/api/"):
                 return self._dispatch(GET, parse_qs(u.query))
@@ -106,6 +149,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
+            if self._gate():
+                return
             if not urlparse(self.path).path.startswith("/api/"):
                 return self._json({"error": "not found"}, 404)
             n = int(self.headers.get("Content-Length") or 0)
@@ -156,7 +201,32 @@ def make_server(port=8765, host="127.0.0.1"):
     raise RuntimeError(f"No free port near {port}: {last}")
 
 
+def _bind_host():
+    from . import phone
+    c = db.connect()
+    return "0.0.0.0" if phone.enabled(c) else "127.0.0.1"
+
+
 def serve_in_thread(port=8765):
-    srv, bound = make_server(port)
+    srv, bound = make_server(port, _bind_host())
     threading.Thread(target=srv.serve_forever, daemon=True, name="http").start()
     return bound
+
+
+def rebind():
+    """Switch between this-Mac-only and whole-network after phone access is toggled, without a restart.
+    True if applied; False if the app should be restarted to apply it."""
+    want = _bind_host()
+    old = SERVER.get("srv")
+    port = SERVER.get("port")
+    if not old or old.server_address[0] == want:
+        return True
+    try:
+        threading.Thread(target=old.shutdown, daemon=True).start()
+        time.sleep(0.3)
+        old.server_close()
+        srv, _ = make_server(port, want)
+        threading.Thread(target=srv.serve_forever, daemon=True, name="http").start()
+        return True
+    except Exception:
+        return False

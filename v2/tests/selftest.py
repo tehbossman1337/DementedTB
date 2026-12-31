@@ -324,5 +324,53 @@ check("api ingest works", st == 200 and json.loads(body)["order"]["retailer"] ==
 st, body = _noproxy_get(B + "/api/orders")
 check("api lists orders with a summary", st == 200 and json.loads(body)["summary"]["total"] >= 1)
 
+# ---- phone pairing + access gate (how the iPhone reaches the Mac) ----------
+from tbx import phone as ph  # noqa: E402 (registers phone API routes)
+import urllib.error as _ue2  # noqa: E402
+
+os.environ["DT_FORCE_REMOTE"] = "1"  # make this local connection look like it's from another device
+_psrv, _pport = server.make_server(0, "127.0.0.1")
+threading.Thread(target=_psrv.serve_forever, daemon=True).start()
+PB = f"http://127.0.0.1:{_pport}"
+def _preq(path, data=None, headers=None, cookie=None, follow=True):
+    h = dict(headers or {})
+    if cookie:
+        h["Cookie"] = cookie
+    r = urllib.request.Request(PB + path, data=(json.dumps(data).encode() if data is not None else None), headers=h,
+                               method=("POST" if data is not None else "GET"))
+    openers = [urllib.request.ProxyHandler({})]
+    if not follow:
+        class _NR(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k):
+                return None
+        openers.append(_NR)
+    try:
+        rp = urllib.request.build_opener(*openers).open(r, timeout=5)
+        return rp.status, rp.headers, rp.read()
+    except _ue2.HTTPError as e:
+        return e.code, e.headers, e.read()
+
+check("phone: remote blocked when access is off", _preq("/api/health")[0] == 403)
+_pc = db.connect(); ph.set_enabled(_pc, True); _tok = ph.token(_pc); _code = ph.pair_code(_pc)
+check("phone: a 6-digit pairing code is shown", len(_code) == 6 and _code.isdigit())
+check("phone: unpaired remote gets 401", _preq("/api/health")[0] == 401)
+check("phone: wrong code is rejected", _preq("/api/phone/claim", {"code": "000000"})[0] == 400)
+_cl = _preq("/api/phone/claim", {"code": _code})
+check("phone: claim returns the token", _cl[0] == 200 and json.loads(_cl[2])["token"] == _tok)
+check("phone: the code is single-use", ph.pair_code(db.connect()) == "")
+_bs = _preq(f"/?access={_tok}", follow=False)
+check("phone: access bootstrap sets a cookie + redirects", _bs[0] == 303 and ("dt_access=" + _tok) in (_bs[1].get("Set-Cookie") or ""))
+check("phone: cookie authorizes requests", _preq("/api/health", cookie=f"dt_access={_tok}")[0] == 200)
+check("phone: bearer token authorizes requests", _preq("/api/health", headers={"Authorization": "Bearer " + _tok})[0] == 200)
+check("phone: a wrong token is refused", _preq("/api/health", cookie="dt_access=nope")[0] == 401)
+# the real point: a paired phone can scan into inventory
+_sc = _preq("/api/inventory/scan", data={"upc": "999888777666"}, cookie=f"dt_access={_tok}")
+check("phone: a paired device can scan", _sc[0] == 200 and json.loads(_sc[2])["matched"] is False)
+_st = ph.status(db.connect(), _pport)
+check("phone: status lists an address to type on the phone", _st["enabled"] and len(_st["addresses"]) >= 1)
+check("phone: rotating the token unpairs old devices", (lambda old: ph.rotate(db.connect()) != old)(_tok))
+os.environ["DT_FORCE_REMOTE"] = "0"
+threading.Thread(target=_psrv.shutdown, daemon=True).start()
+
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

@@ -123,13 +123,14 @@ function scanForm() {
     try {
       const r = await api("/api/inventory/scan", { upc, qty: +$("#s-qty").value || 1 });
       if (r.matched) { close(); toast(`${r.item.name} → ${r.item.qty} in stock`); loadInv(); }
-      else { close(); nameForm(r.upc); }
+      else { close(); nameForm(r.upc, r.suggestion); }
     } catch (e) { toast(e.message, true); }
   };
 }
-function nameForm(upc) {
-  const close = modal(`<h3>New barcode</h3><p class="muted mono">${esc(upc)}</p><p>Name it once — it's remembered after this.</p>
-    <label>Name<input id="n-name" autofocus></label>
+function nameForm(upc, suggestion) {
+  const sug = (suggestion && suggestion.name) ? suggestion.name : "";
+  const close = modal(`<h3>New barcode</h3><p class="muted mono">${esc(upc)}</p><p>${sug ? "Found online — check the name and save." : "Name it once — it's remembered after this."}</p>
+    <label>Name<input id="n-name" value="${esc(sug)}" autofocus></label>
     <div class="row2"><label>Set<input id="n-set"></label><label>Type<input id="n-type" placeholder="ETB, Booster Box…"></label></div>
     <div class="row2"><label>Qty<input id="n-qty" type="number" value="1"></label><label>Cost<input id="n-cost" type="number" step="0.01"></label></div>
     <div class="mfoot"><span style="flex:1"></span><button class="btn" data-close>Cancel</button><button class="btn p" id="n-go">Save</button></div>`);
@@ -187,8 +188,14 @@ PAGES.settings = async (v) => {
       <input id="m-host" placeholder="IMAP host (auto for iCloud/Gmail/Outlook/Yahoo)" style="margin-top:8px;width:100%">
       <div class="mfoot"><button class="btn" id="m-sync">Sync now</button><span style="flex:1"></span><button class="btn p" id="m-add">Add account</button></div>
     </div>
-    <div class="card" style="margin-top:18px"><h2>Phone access</h2><div id="phone-box">…</div></div>`;
+    <div class="card" style="margin-top:18px"><h2>Phone access</h2><div id="phone-box">…</div></div>
+    <div class="card" style="margin-top:18px"><h2>Scanning</h2>
+      <label class="rowtog"><input type="checkbox" id="lk-on"> Look up unknown barcodes online first</label>
+      <p class="sub">On: a new barcode is checked against an online product database to pre-fill its name (you still confirm). Off: you name every new barcode yourself. Either way it's remembered after the first time.</p></div>`;
   await loadMail(); await loadPhone();
+  const lk = await api("/api/lookup/settings", {});
+  $("#lk-on").checked = lk.enabled;
+  $("#lk-on").onchange = async e => { await api("/api/lookup/settings", { on: e.target.checked }); };
   $("#m-add").onclick = async () => {
     try { await api("/api/mail/add", { email: $("#m-email").value, password: $("#m-pw").value, host: $("#m-host").value }); toast("Account added"); $("#m-email").value = $("#m-pw").value = $("#m-host").value = ""; loadMail(); }
     catch (e) { toast(e.message, true); }

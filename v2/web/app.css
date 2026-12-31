@@ -90,3 +90,4 @@ table.t tbody tr:hover{background:var(--card2);cursor:default}
 .acct:last-child{border-bottom:0}
 .btn.sm{padding:5px 10px;font-size:13px}
 .card .row2 input, .card input{background:var(--card2);border:1px solid var(--line);color:var(--text);border-radius:9px;padding:9px 11px;font:inherit}
+.rowtog{display:flex;align-items:center;gap:10px;font-size:14px}

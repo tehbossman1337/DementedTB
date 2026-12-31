@@ -65,13 +65,15 @@ final class ToolboxClient: ObservableObject {
         let set_name: String?; let product_type: String?; let cost: Double?; let price: Double?; let upc: String?
     }
 
-    struct ScanResult { let matched: Bool; let upc: String; let item: Item?; let isNew: Bool }
+    struct ScanResult { let matched: Bool; let upc: String; let item: Item?; let isNew: Bool; let suggestedName: String }
 
     func scan(upc: String, qty: Int = 1) async throws -> ScanResult {
         let r = try await request("/api/inventory/scan", body: ["upc": upc, "qty": qty])
         let matched = (r["matched"] as? Bool) ?? false
         let item = decodeItem(r["item"])
-        return ScanResult(matched: matched, upc: (r["upc"] as? String) ?? upc, item: item, isNew: (r["new"] as? Bool) ?? false)
+        let suggestion = (r["suggestion"] as? [String: Any])?["name"] as? String ?? ""
+        return ScanResult(matched: matched, upc: (r["upc"] as? String) ?? upc, item: item,
+                          isNew: (r["new"] as? Bool) ?? false, suggestedName: suggestion)
     }
 
     func name(upc: String, name: String, setName: String, type: String, qty: Int, cost: Double?) async throws -> Item? {

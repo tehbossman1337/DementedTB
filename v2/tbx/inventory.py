@@ -77,7 +77,15 @@ def scan(c, upc, qty=1):
     if m:  # known product, first unit into stock
         it = create(c, m["name"], upc=upc, qty=qty, set_name=m["set_name"], product_type=m["product_type"])
         return {"matched": True, "new": True, "item": it}
-    return {"matched": False, "upc": upc}
+    # unknown: try an online lookup to suggest a name (you still confirm it)
+    suggestion = None
+    from . import lookup
+    if lookup.enabled(c):
+        try:
+            suggestion = lookup.lookup(c, upc)
+        except Exception:
+            suggestion = None
+    return {"matched": False, "upc": upc, "suggestion": suggestion}
 
 
 def name_upc(c, upc, name, qty=1, cost=None, price=None, set_name="", product_type="", retailer="", source="manual"):
@@ -217,3 +225,18 @@ def catalog():
 @get("/api/catalog")
 def _(c, q):
     return catalog()
+
+
+# ---- online UPC lookup settings + manual lookup ----
+@get("/api/lookup")
+def _(c, q):
+    from . import lookup
+    return {"result": lookup.lookup(c, (q.get("upc", [""])[0]))}
+
+
+@post("/api/lookup/settings")
+def _(c, b):
+    from . import lookup
+    if "on" in b:
+        db.put(c, lookup.PREF, "1" if b["on"] else "0")
+    return {"ok": True, "enabled": lookup.enabled(c)}

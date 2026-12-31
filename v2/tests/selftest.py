@@ -15,6 +15,8 @@ os.environ["DT_DATA"] = tempfile.mkdtemp(prefix="dt2-test-")
 
 from tbx import config, db, server  # noqa: E402
 
+db.put(db.connect(), "upc_lookup", "0")  # tests must not hit the network; online lookup is tested separately with a fake fetcher
+
 ok = fail = 0
 
 
@@ -432,6 +434,30 @@ check("mail: a failed account is recorded, sync keeps going", any(a["last_error"
 # removing an account clears its password + uid marks
 ml.remove_account(c, _aid)
 check("mail: removing an account clears its secrets", db.get(c, f"mailpw:{_aid}", "") == "" and not any(a["id"] == _aid for a in ml.list_accounts(c)))
+
+# ---- online UPC lookup (lookup-first; cached; offline-tested) --------------
+from tbx import lookup as lk  # noqa: E402
+
+_fake = lambda upc: {"name": "Prismatic Evolutions ETB", "brand": "Pokemon", "source": "fake"} if upc == "111111" else None
+def _explode(upc):
+    raise AssertionError("fetch should not be called when the result is cached")
+check("lookup: a hit is returned", (lk.lookup(c, "111111", fetch=_fake) or {}).get("name") == "Prismatic Evolutions ETB")
+check("lookup: a hit is cached (no second network call)", (lk.lookup(c, "111111", fetch=_explode) or {}).get("name") == "Prismatic Evolutions ETB")
+check("lookup: a miss returns None", lk.lookup(c, "222222", fetch=_fake) is None)
+check("lookup: a miss is cached too", lk.lookup(c, "222222", fetch=_explode) is None)
+check("lookup: a network error is not cached (can retry)", lk.lookup(c, "333333", fetch=lambda u: (_ for _ in ()).throw(OSError("down"))) is None
+      and db.get(c, "lk:333333", None) is None)
+
+# scan integration: lookup-first fills a suggestion you then confirm
+lk._http_fetch = lambda upc: {"name": "Surging Sparks Booster Box", "brand": "Pokemon", "source": "fake"} if upc == "444444" else None
+db.put(c, "upc_lookup", "1")
+_su = inv.scan(c, "444444")
+check("scan: unknown barcode comes back with a looked-up suggestion", _su["matched"] is False and _su["suggestion"]["name"] == "Surging Sparks Booster Box", _su)
+db.put(c, "upc_lookup", "0")
+_su2 = inv.scan(c, "555555")
+check("scan: with lookup off there's no suggestion (and no network)", _su2.get("suggestion") is None)
+st, body = _noproxy_get(B + "/api/lookup?upc=444444")
+check("api: manual lookup returns the cached hit", st == 200 and json.loads(body)["result"]["name"] == "Surging Sparks Booster Box")
 
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

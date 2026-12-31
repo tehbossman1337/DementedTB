@@ -51,6 +51,7 @@ def call(path, body=None, timeout=60):
         return e.code, json.loads(e.read() or b"{}"), time.time() - t
 
 c = db.connect()
+db.put(c, "upc_lookup", "0")  # stress must not hit the network
 
 # 1. big inventory via the scan/name flow
 with phase("inventory: name + stock many distinct barcodes"):

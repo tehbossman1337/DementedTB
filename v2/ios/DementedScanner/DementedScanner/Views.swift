@@ -59,6 +59,7 @@ struct ScanView: View {
     @State private var banner = "Point the camera at a barcode"
     @State private var bannerGood = true
     @State private var unknownUPC: String?
+    @State private var suggestedName = ""
     @State private var busy = false
 
     var body: some View {
@@ -74,7 +75,7 @@ struct ScanView: View {
             .navigationTitle("Scan").navigationBarTitleDisplayMode(.inline)
             .sheet(item: Binding(get: { unknownUPC.map { IdentifiedString($0) } },
                                  set: { unknownUPC = $0?.value })) { wrapped in
-                NameItemView(upc: wrapped.value) { named in
+                NameItemView(upc: wrapped.value, suggested: suggestedName) { named in
                     banner = named ? "Added to stock" : "Point the camera at a barcode"; bannerGood = true
                 }
             }
@@ -90,7 +91,9 @@ struct ScanView: View {
                 if r.matched, let it = r.item {
                     banner = "\(it.name) → \(it.qty) in stock"; bannerGood = true
                 } else {
-                    unknownUPC = r.upc; banner = "New barcode — name it"; bannerGood = true
+                    suggestedName = r.suggestedName
+                    unknownUPC = r.upc
+                    banner = r.suggestedName.isEmpty ? "New barcode — name it" : "Found: \(r.suggestedName)"; bannerGood = true
                 }
             } catch { banner = error.localizedDescription; bannerGood = false }
             busy = false
@@ -103,6 +106,7 @@ struct IdentifiedString: Identifiable { let value: String; var id: String { valu
 // MARK: - Name an unknown barcode
 struct NameItemView: View {
     let upc: String
+    var suggested: String = ""
     var done: (Bool) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
@@ -147,7 +151,7 @@ struct NameItemView: View {
                     Button(busy ? "Saving…" : "Save") { save() }.disabled(busy || name.isEmpty)
                 }
             }
-            .onAppear { if name.isEmpty && !setName.isEmpty { name = "\(setName) \(type)" } }
+            .onAppear { if name.isEmpty { name = suggested } }
         }
     }
 

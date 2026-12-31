@@ -2,17 +2,10 @@ name: v2 release (Mac)
 permissions:
   contents: write
 on:
-  workflow_dispatch:
+  push:
+    tags: ["v2-build-*"]
 jobs:
-  release:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Create the release the app updates to
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "v2-build-${{ github.run_number }}" -R "${{ github.repository }}" --title "Toolbox v2 build ${{ github.run_number }}" --notes "Automatic v2 build ${{ github.run_number }}." || true
   build:
-    needs: release
     strategy:
       fail-fast: false
       matrix:
@@ -25,15 +18,18 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: "3.13" }
-      - name: Build the .app + .dmg
-        run: BUILD=${{ github.run_number }} bash packaging/build_mac.sh
-      - name: Name the dmg for this Mac type and upload
+      - name: Build the .app + .dmg (build number from the tag)
+        run: |
+          N="${GITHUB_REF_NAME#v2-build-}"
+          BUILD="$N" bash packaging/build_mac.sh
+      - name: Publish / upload the dmg for this Mac type
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mv DementedToolbox.dmg "DementedToolbox-mac-${{ matrix.arch }}.dmg"
+          gh release create "${GITHUB_REF_NAME}" -R "${{ github.repository }}" --title "Toolbox ${GITHUB_REF_NAME}" --notes "Automatic v2 build." || true
           for i in 1 2 3 4 5; do
-            gh release upload "v2-build-${{ github.run_number }}" "DementedToolbox-mac-${{ matrix.arch }}.dmg" --clobber -R "${{ github.repository }}" && exit 0
+            gh release upload "${GITHUB_REF_NAME}" "DementedToolbox-mac-${{ matrix.arch }}.dmg" --clobber -R "${{ github.repository }}" && exit 0
             sleep 15
           done
           exit 1

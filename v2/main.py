@@ -7,7 +7,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from tbx import config, server, inventory, orders, phone, mail  # noqa: F401 (imports register their API routes)
+from tbx import config, server, inventory, orders, phone, mail, updater  # noqa: F401 (imports register their API routes)
 
 
 def main():
@@ -26,6 +26,7 @@ def main():
     url = f"http://127.0.0.1:{port}"
     config.log(f"server up on {url} (build {config.BUILD})")
     mail.start_poller()  # auto-pull confirmation emails in the background
+    updater.autocheck()  # check for a newer build on launch and every few hours
 
     if "--server-only" in sys.argv or os.environ.get("DT_HEADLESS") == "1":
         while True:

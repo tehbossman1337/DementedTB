@@ -469,5 +469,34 @@ check("creds: secret updates", _creds.get_secret(c, "demo") == "changed")
 _creds.delete_secret(c, "demo")
 check("creds: secret deletes", _creds.get_secret(c, "demo") == "")
 
+# ---- TLS helper (the module whose absence broke email sync) -----------------
+from tbx import tls as _tls  # noqa: E402
+check("tls: context builds", _tls.context() is not None)
+check("tls: status reports a boolean for post-quantum", isinstance(_tls.status()["post_quantum"], bool))
+from tbx import mail as _mlcheck  # noqa: E402
+import importlib as _il  # noqa: E402
+check("tls: importable as tbx.tls (the import mail.py needs)", _il.import_module("tbx.tls") is _tls)
+
+# ---- auto-updater (targets v2 releases only) --------------------------------
+from tbx import updater as up  # noqa: E402
+check("updater: tag number is the trailing one (v2-build-7 -> 7, not the 2)", up._build_of({"tag_name": "v2-build-7"}) == 7)
+_rels = [
+    {"tag_name": "build-999", "assets": [{"name": "DementedToolbox-Setup.exe", "browser_download_url": "x", "size": 1}]},  # old app, must be ignored
+    {"tag_name": "v2-build-3", "assets": [{"name": "DementedToolbox-mac-arm64.dmg", "browser_download_url": "a3", "size": 5}]},
+    {"tag_name": "v2-build-9", "draft": True, "assets": []},  # draft, ignore
+    {"tag_name": "v2-build-5", "assets": [{"name": "DementedToolbox-mac-arm64.dmg", "browser_download_url": "a5", "size": 7},
+                                          {"name": "DementedToolbox-mac-intel.dmg", "browser_download_url": "i5", "size": 7}]},
+]
+check("updater: never offers the old (non-v2) release", up.newest_v2(_rels)["tag_name"] == "v2-build-5")
+up.fetch_releases = lambda token="": _rels   # inject (no network in tests)
+_info = up.check()
+check("updater: finds the newest v2 build", _info["update"] is True and _info["latest"] == 5)
+check("updater: picks this Mac's dmg", _info["name"].endswith(".dmg") and _info["url"] in ("a5", "i5"))
+check("updater: status reflects availability", up.status()["available"] is True and up.status()["latest"] == 5)
+up.fetch_releases = lambda token="": [r for r in _rels if not r["tag_name"].startswith("v2")]
+check("updater: no v2 release -> up to date, no false update", up.check()["update"] is False)
+st, body = _noproxy_get(B + "/api/update/status")
+check("updater: status endpoint works", st == 200 and "current" in json.loads(body))
+
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

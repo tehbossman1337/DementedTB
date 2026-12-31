@@ -21,7 +21,8 @@ import time
 
 from . import config, db
 
-STATE = {"phase": "idle", "done": 0, "total": 0, "error": "", "latest": 0}
+STATE = {"phase": "idle", "done": 0, "total": 0, "error": "", "latest": 0,
+         "available": False, "checking": False, "notes": "", "url": "", "name": ""}
 
 
 def arch():
@@ -29,8 +30,9 @@ def arch():
 
 
 def _build_of(release):
+    # the trailing number of the tag, so "v2-build-7" -> 7 (not the 2 in "v2")
     for key in ("tag_name", "name"):
-        m = re.search(r"(\d+)", str(release.get(key) or ""))
+        m = re.search(r"(\d+)\D*$", str(release.get(key) or ""))
         if m:
             return int(m.group(1))
     return 0
@@ -116,25 +118,76 @@ def _relaunch_mac(app):
     subprocess.Popen(["open", "-n", app])
 
 
-# ---- network / macOS-only, thin (verified on real Macs in CI) --------------
-def fetch_latest_release(token=""):
+PREFIX = "v2-build-"   # only v2 releases are update candidates — never offer the old Windows-era builds
+
+
+def fetch_releases(token=""):
     import json
     import urllib.request
-    url = f"https://api.github.com/repos/{getattr(config, 'REPO', 'tehbossman1337/DementedTB')}/releases/latest"
+    url = f"https://api.github.com/repos/{getattr(config, 'REPO', 'tehbossman1337/DementedTB')}/releases?per_page=40"
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
                                                **({"Authorization": f"Bearer {token}"} if token else {})})
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.loads(r.read())
 
 
+def newest_v2(releases):
+    v2 = [r for r in releases if str(r.get("tag_name", "")).startswith(PREFIX) and not r.get("draft")]
+    return max(v2, key=_build_of) if v2 else None
+
+
 def check(token=""):
+    """Look for a newer v2 release. Updates STATE and returns the compare() info (or an error dict)."""
+    STATE["checking"] = True
     try:
-        rel = fetch_latest_release(token)
+        rel = newest_v2(fetch_releases(token))
     except Exception as e:
-        return {"update": False, "error": str(e)}
+        STATE.update(checking=False, error=str(e))
+        return {"update": False, "error": str(e), "current": config.BUILD}
+    if not rel:
+        STATE.update(checking=False, available=False, latest=config.BUILD, notes="", error="")
+        return {"update": False, "latest": config.BUILD, "current": config.BUILD}
     info = compare(config.BUILD, rel)
-    STATE["latest"] = info["latest"]
+    STATE.update(checking=False, available=info["update"], latest=info["latest"],
+                 notes=info["notes"], url=info["url"], name=info["name"], error="")
     return info
+
+
+def status():
+    return {"current": config.BUILD, "available": bool(STATE.get("available")), "latest": STATE.get("latest", config.BUILD),
+            "notes": STATE.get("notes", ""), "phase": STATE.get("phase", "idle"),
+            "checking": bool(STATE.get("checking")), "error": STATE.get("error", "")}
+
+
+def autocheck(interval=6 * 3600):
+    """Check now and every few hours. Never installs on its own — just marks an update available for the UI to offer."""
+    import threading
+    def loop():
+        while True:
+            try:
+                check()
+            except Exception as e:
+                config.log(f"update check failed: {e}")
+            time.sleep(interval)
+    threading.Thread(target=loop, daemon=True, name="update-check").start()
+
+
+def install_latest(token=""):
+    """Download the newest v2 .dmg, stage it, and hand off to the swap-and-relaunch helper. Runs on the Mac at the user's click."""
+    import tempfile
+    info = check(token)
+    if not info.get("update"):
+        raise RuntimeError("You're already on the latest build.")
+    if not config.IS_MAC:
+        raise RuntimeError("Updating is only available in the Mac app.")
+    work = tempfile.mkdtemp(prefix="dt-update-")
+    dmg = download(info["url"], os.path.join(work, info["name"] or "update.dmg"), token)
+    staged = stage_dmg(dmg, work)
+    begin_update(staged)
+    # give the HTTP response time to flush, then quit so the helper can swap the bundle and relaunch
+    import threading
+    threading.Timer(1.0, lambda: os._exit(0)).start()
+    return {"ok": True, "installing": True}
 
 
 def download(url, dest, token=""):
@@ -188,3 +241,23 @@ def _bundle_path():
     p = os.path.abspath(sys.executable)
     i = p.find(".app/")
     return p[:i + 4] if i != -1 else ""
+
+
+# ---- API --------------------------------------------------------------------
+from .server import get, post  # noqa: E402
+
+
+@get("/api/update/status")
+def _(c, q):
+    return status()
+
+
+@post("/api/update/check")
+def _(c, b):
+    check()
+    return status()
+
+
+@post("/api/update/install")
+def _(c, b):
+    return install_latest()

@@ -191,8 +191,9 @@ PAGES.settings = async (v) => {
     <div class="card" style="margin-top:18px"><h2>Phone access</h2><div id="phone-box">…</div></div>
     <div class="card" style="margin-top:18px"><h2>Scanning</h2>
       <label class="rowtog"><input type="checkbox" id="lk-on"> Look up unknown barcodes online first</label>
-      <p class="sub">On: a new barcode is checked against an online product database to pre-fill its name (you still confirm). Off: you name every new barcode yourself. Either way it's remembered after the first time.</p></div>`;
-  await loadMail(); await loadPhone();
+      <p class="sub">On: a new barcode is checked against an online product database to pre-fill its name (you still confirm). Off: you name every new barcode yourself. Either way it's remembered after the first time.</p></div>
+    <div class="card" style="margin-top:18px"><h2>Software update</h2><div id="upd-box">…</div></div>`;
+  await loadMail(); await loadPhone(); await loadUpdate();
   const lk = await api("/api/lookup/settings", {});
   $("#lk-on").checked = lk.enabled;
   $("#lk-on").onchange = async e => { await api("/api/lookup/settings", { on: e.target.checked }); };
@@ -229,6 +230,29 @@ async function loadPhone() {
     ${s.addresses.length > 1 ? `<div class="sub" style="margin-top:8px">Other addresses: ${s.addresses.slice(1).map(esc).join(", ")}</div>` : ""}`;
   $("#ph-code").onclick = async () => { await api("/api/phone/code", {}); loadPhone(); };
   $("#ph-off").onclick = async () => { await api("/api/phone/enable", { on: false }); loadPhone(); };
+}
+
+async function loadUpdate() {
+  const box = $("#upd-box"); if (!box) return;
+  let s;
+  try { s = await api("/api/update/status"); } catch (e) { box.textContent = "Update check unavailable."; return; }
+  if (s.phase === "downloading" || s.phase === "installing" || s.phase === "ready") {
+    box.innerHTML = `<p>Installing update… the app will restart on its own.</p>`; return;
+  }
+  const line = s.available
+    ? `<b>Update available — build ${s.latest}</b> <span class="sub">(you're on ${s.current})</span>${s.notes ? `<div class="sub" style="margin-top:6px">${esc(s.notes).slice(0, 300)}</div>` : ""}`
+    : `<b>You're up to date</b> <span class="sub">build ${s.current}</span>`;
+  box.innerHTML = `<div>${line}</div>${s.error ? `<div class="sub" style="color:var(--red)">${esc(s.error)}</div>` : ""}
+    <div class="mfoot"><button class="btn" id="upd-check">${s.checking ? "Checking…" : "Check now"}</button><span style="flex:1"></span>
+      ${s.available ? '<button class="btn p" id="upd-install">Install &amp; restart</button>' : ""}</div>`;
+  $("#upd-check").onclick = async () => { $("#upd-check").textContent = "Checking…"; try { await api("/api/update/check", {}); } catch (e) {} loadUpdate(); };
+  const inst = $("#upd-install");
+  if (inst) inst.onclick = async () => {
+    if (!confirm("Install the update and restart the app?")) return;
+    inst.textContent = "Starting…";
+    try { await api("/api/update/install", {}); box.innerHTML = "<p>Installing… the app will close and reopen in a moment.</p>"; }
+    catch (e) { toast(e.message, true); loadUpdate(); }
+  };
 }
 
 async function boot() { renderNav(); go("home"); }

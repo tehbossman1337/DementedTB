@@ -1,0 +1,40 @@
+name: v2 (Mac rebuild)
+permissions:
+  contents: read
+on:
+  workflow_dispatch:
+  push:
+    branches: [rebuild-mac]
+    paths: ["v2/**", ".github/workflows/v2.yml"]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: v2 } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.13" }
+      - run: python tests/selftest.py
+      - run: python tests/stress.py --scale 1.0
+  mac:
+    runs-on: macos-latest
+    defaults: { run: { working-directory: v2 } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.13" }
+      - name: Self-test (on macOS)
+        run: python tests/selftest.py
+      - name: Stress (on macOS)
+        run: python tests/stress.py --scale 1.0
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - name: UI render in WebKit (the engine the Mac window uses)
+        run: |
+          npm install -g playwright@1 >/dev/null && npx playwright install webkit
+          export NODE_PATH=$(npm root -g)
+          DT_DATA=$(mktemp -d) DT_HEADLESS=1 python3 main.py --server-only & echo $! > /tmp/srv.pid
+          sleep 3
+          python3 tests/ci_seed.py
+          ENG=webkit node tests/ui_pages.js
+          kill "$(cat /tmp/srv.pid)" || true

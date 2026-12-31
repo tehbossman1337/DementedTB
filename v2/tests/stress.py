@@ -16,6 +16,7 @@ import urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ["DT_DATA"] = tempfile.mkdtemp(prefix="dt2-stress-")
+os.environ["DT_NO_KEYCHAIN"] = "1"
 
 from tbx import db, server, inventory as inv, orders as ords, phone  # noqa: E402,F401
 

@@ -8,7 +8,7 @@ import imaplib
 import threading
 import time
 
-from . import config, db, orders
+from . import config, creds, db, orders
 from .server import get, post
 
 POLL_SECONDS = 60
@@ -39,20 +39,21 @@ def add_account(c, email, password, host="", port=993):
                  ON CONFLICT(email) DO UPDATE SET host=excluded.host, port=excluded.port, enabled=1""",
               (email, host, int(port or 993), db.now()))
     aid = c.execute("SELECT id FROM mail_accounts WHERE email=?", (email,)).fetchone()[0]
-    db.put(c, f"mailpw:{aid}", password or "")   # app-specific password, stored in the per-user data dir
+    creds.set_secret(c, aid, password or "")   # app password -> macOS Keychain (DB fallback off-Mac)
     return aid
 
 
 def list_accounts(c):
     out = db.rows(c, "SELECT id, email, host, port, enabled, last_sync, last_error FROM mail_accounts ORDER BY id")
     for a in out:
-        a["has_password"] = bool(db.get(c, f"mailpw:{a['id']}", ""))
+        a["has_password"] = bool(creds.get_secret(c, a["id"]))
     return out
 
 
 def remove_account(c, aid):
     c.execute("DELETE FROM mail_accounts WHERE id=?", (aid,))
-    c.execute("DELETE FROM kv WHERE key=? OR key LIKE ?", (f"mailpw:{aid}", f"uid:{aid}:%"))
+    creds.delete_secret(c, aid)
+    c.execute("DELETE FROM kv WHERE key LIKE ?", (f"uid:{aid}:%",))
     return {"ok": True}
 
 
@@ -115,7 +116,7 @@ def _default_opener(account, password):
 # ---- sync (pure, testable) --------------------------------------------------
 def sync_account(c, account, opener=_default_opener, max_messages=400):
     """Fetch new mail for one account and file any orders. opener(account, password) -> a client with folders()/fetch_new()/close()."""
-    password = db.get(c, f"mailpw:{account['id']}", "")
+    password = creds.get_secret(c, account["id"])
     if not password:
         raise ValueError("No app password saved for this account.")
     client = opener(account, password)

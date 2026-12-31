@@ -12,6 +12,7 @@ import urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ["DT_DATA"] = tempfile.mkdtemp(prefix="dt2-test-")
+os.environ["DT_NO_KEYCHAIN"] = "1"  # deterministic secret storage in tests (DB fallback, not the real Keychain)
 
 from tbx import config, db, server  # noqa: E402
 
@@ -390,7 +391,8 @@ check("mail: unknown domain needs an explicit host", ml.host_for("me@weird.examp
 
 _aid = ml.add_account(c, "shop@icloud.com", "abcd-efgh-ijkl-mnop")
 check("mail: account added with detected host", any(a["email"] == "shop@icloud.com" and a["host"] == "imap.mail.me.com" for a in ml.list_accounts(c)))
-check("mail: password is saved (not shown back raw in the list)", all("password" not in a for a in ml.list_accounts(c)) and db.get(c, f"mailpw:{_aid}") == "abcd-efgh-ijkl-mnop")
+from tbx import creds as _creds  # noqa: E402
+check("mail: password is saved (not shown back raw in the list)", all("password" not in a for a in ml.list_accounts(c)) and _creds.get_secret(c, _aid) == "abcd-efgh-ijkl-mnop")
 
 # a fake IMAP client serving a couple of folders of sample emails
 def _eml(frm, subj, body):
@@ -433,7 +435,7 @@ _t = ml.sync_all(c, opener=_boom)
 check("mail: a failed account is recorded, sync keeps going", any(a["last_error"] for a in ml.list_accounts(c)))
 # removing an account clears its password + uid marks
 ml.remove_account(c, _aid)
-check("mail: removing an account clears its secrets", db.get(c, f"mailpw:{_aid}", "") == "" and not any(a["id"] == _aid for a in ml.list_accounts(c)))
+check("mail: removing an account clears its secrets", _creds.get_secret(c, _aid) == "" and not any(a["id"] == _aid for a in ml.list_accounts(c)))
 
 # ---- online UPC lookup (lookup-first; cached; offline-tested) --------------
 from tbx import lookup as lk  # noqa: E402
@@ -458,6 +460,14 @@ _su2 = inv.scan(c, "555555")
 check("scan: with lookup off there's no suggestion (and no network)", _su2.get("suggestion") is None)
 st, body = _noproxy_get(B + "/api/lookup?upc=444444")
 check("api: manual lookup returns the cached hit", st == 200 and json.loads(body)["result"]["name"] == "Surging Sparks Booster Box")
+
+# ---- secret storage (Keychain on Mac; DB fallback here) --------------------
+_creds.set_secret(c, "demo", "s3cr3t")
+check("creds: secret round-trips", _creds.get_secret(c, "demo") == "s3cr3t")
+_creds.set_secret(c, "demo", "changed")
+check("creds: secret updates", _creds.get_secret(c, "demo") == "changed")
+_creds.delete_secret(c, "demo")
+check("creds: secret deletes", _creds.get_secret(c, "demo") == "")
 
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

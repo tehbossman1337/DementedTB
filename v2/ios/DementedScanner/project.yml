@@ -1,0 +1,23 @@
+name: DementedScanner
+options:
+  bundleIdPrefix: com.dementedtoolbox
+  deploymentTarget: { iOS: "16.0" }
+targets:
+  DementedScanner:
+    type: application
+    platform: iOS
+    sources:
+      - path: DementedScanner
+    settings:
+      base:
+        PRODUCT_NAME: DT Scanner
+        PRODUCT_BUNDLE_IDENTIFIER: com.dementedtoolbox.scanner
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: DementedScanner/Info.plist
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Automatic

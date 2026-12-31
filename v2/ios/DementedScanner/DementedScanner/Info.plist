@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key><string>DT Scanner</string>
+  <key>NSCameraUsageDescription</key><string>Demented Toolbox uses the camera to scan product barcodes into your inventory.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Demented Toolbox connects to your Mac on your local network to update inventory.</string>
+  <key>NSBonjourServices</key><array><string>_http._tcp</string></array>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <!-- Allow plain HTTP only to local/private hosts (your Mac). The public internet still requires HTTPS. -->
+    <key>NSAllowsLocalNetworking</key><true/>
+  </dict>
+  <key>UILaunchScreen</key><dict/>
+</dict>
+</plist>

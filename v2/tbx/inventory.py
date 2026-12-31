@@ -9,7 +9,7 @@ No accounts, no bots — just stock you own. Order tracking can feed deliveries 
 """
 import re
 
-from . import db
+from . import config, db
 from .server import get, post
 
 # The inventory + upc_map tables are created by migration 0003 in db.py (migrations are centralized there).
@@ -195,3 +195,25 @@ def _(c, b):
 @post("/api/inventory/remove")
 def _(c, b):
     return remove(c, int(b["id"]))
+
+
+# ---- offline Pokémon set catalog (bundled; used by the phone's pick-list) ---
+_CATALOG = {}
+
+
+def catalog():
+    global _CATALOG
+    if not _CATALOG:
+        import json
+        import os
+        p = os.path.join(config.WEB_DIR, "catalog.json")
+        try:
+            _CATALOG = json.load(open(p, encoding="utf-8"))
+        except Exception:
+            _CATALOG = {"sets": [], "product_types": []}
+    return _CATALOG
+
+
+@get("/api/catalog")
+def _(c, q):
+    return catalog()

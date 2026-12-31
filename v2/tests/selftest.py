@@ -372,5 +372,13 @@ check("phone: rotating the token unpairs old devices", (lambda old: ph.rotate(db
 os.environ["DT_FORCE_REMOTE"] = "0"
 threading.Thread(target=_psrv.shutdown, daemon=True).start()
 
+# ---- offline Pokémon catalog (bundled for the phone's pick-list) -----------
+cat = inv.catalog()
+check("catalog has sets from the last decade", len(cat["sets"]) >= 60 and all(s["released"] >= "2015" for s in cat["sets"]))
+check("catalog has product types (ETB, Booster Box…)", "Elite Trainer Box" in cat["product_types"] and "Booster Box" in cat["product_types"])
+check("catalog is newest-first", cat["sets"] == sorted(cat["sets"], key=lambda s: s["released"], reverse=True))
+st, body = _noproxy_get(B + "/api/catalog")
+check("api serves the catalog", st == 200 and len(json.loads(body)["sets"]) >= 60)
+
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

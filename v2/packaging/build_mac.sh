@@ -3,7 +3,11 @@
 set -euo pipefail
 BUILD="${BUILD:-0}"
 printf 'BUILD = %s\n' "$BUILD" > tbx/build_info.py
-python3 -m pip install --quiet --disable-pip-version-check pyinstaller pywebview
+if [ -n "${NO_WEBVIEW:-}" ]; then
+  python3 -m pip install --quiet --disable-pip-version-check pyinstaller            # browser-based app (no native window; works on older Python)
+else
+  python3 -m pip install --quiet --disable-pip-version-check pyinstaller pywebview  # embedded native window (needs Python 3.11+)
+fi
 rm -rf build dist
 python3 -m PyInstaller --noconfirm --windowed --name "Demented Toolbox" \
   --osx-bundle-identifier com.dementedtoolbox.app \

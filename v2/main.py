@@ -34,7 +34,13 @@ def main():
     try:
         import webview
     except Exception:
-        config.log("pywebview not available; running server-only. Open " + url)
+        # No native-window library bundled: run as a real app anyway by opening the UI in the default browser.
+        config.log("native window unavailable; opening in your browser: " + url)
+        try:
+            import webbrowser
+            webbrowser.open(url)
+        except Exception:
+            pass
         while True:
             time.sleep(3600)
 

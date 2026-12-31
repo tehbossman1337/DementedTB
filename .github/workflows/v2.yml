@@ -39,3 +39,12 @@ jobs:
           python3 tests/ci_seed.py
           ENG=webkit node tests/ui_pages.js
           kill "$(cat /tmp/srv.pid)" || true
+  package:
+    runs-on: macos-latest
+    defaults: { run: { working-directory: v2 } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.13" }
+      - name: Build .app + .dmg and run the install/update end-to-end
+        run: ./tests/mac_e2e.sh

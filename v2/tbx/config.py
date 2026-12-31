@@ -28,9 +28,14 @@ FROZEN = getattr(sys, "frozen", False)
 # Where our code and the web UI sit, whether running from source or from inside a PyInstaller .app.
 if FROZEN:
     RES_DIR = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+    # PyInstaller places added data differently across versions/.app layouts; find the web folder wherever it landed.
+    _exe = os.path.dirname(sys.executable)
+    _cands = [os.path.join(RES_DIR, "web"), os.path.join(_exe, "web"),
+              os.path.join(_exe, "..", "Resources", "web"), os.path.join(_exe, "..", "Frameworks", "web")]
+    WEB_DIR = next((os.path.abspath(p) for p in _cands if os.path.isdir(p)), os.path.join(RES_DIR, "web"))
 else:
     RES_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the v2/ folder
-WEB_DIR = os.path.join(RES_DIR, "web")
+    WEB_DIR = os.path.join(RES_DIR, "web")
 
 # The user's data. DT_DATA overrides it (tests use a temp dir); otherwise the Mac location, with sane fallbacks off-Mac.
 if os.environ.get("DT_DATA"):

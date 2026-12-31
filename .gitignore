@@ -6,3 +6,10 @@ dist/
 build/
 *.spec
 app/ai_helper/dt-ai
+
+# v2 build artifacts
+v2/tbx/build_info.py
+v2/build/
+v2/dist/
+v2/dmg/
+v2/*.dmg

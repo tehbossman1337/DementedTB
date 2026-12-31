@@ -1,6 +1,7 @@
-const { chromium } = require('playwright');
+const engine = process.env.ENG || 'chromium';
+const browser = require('playwright')[engine];
 (async () => {
-  const b = await chromium.launch(); const p = await b.newPage(); const errs = [];
+  const b = await browser.launch(); const p = await b.newPage(); const errs = [];
   p.on('pageerror', e => errs.push(e.message));
   await p.goto('http://127.0.0.1:8765/');
   await p.waitForFunction(() => document.querySelector('#status')?.textContent === 'connected', { timeout: 8000 });

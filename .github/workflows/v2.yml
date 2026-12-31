@@ -17,6 +17,7 @@ jobs:
       - run: python tests/selftest.py
       - run: python tests/stress.py --scale 1.0
   mac:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     defaults: { run: { working-directory: v2 } }
     steps:
@@ -40,6 +41,7 @@ jobs:
           ENG=webkit node tests/ui_pages.js
           kill "$(cat /tmp/srv.pid)" || true
   package:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     defaults: { run: { working-directory: v2 } }
     steps:

@@ -86,3 +86,7 @@ table.t tbody tr:hover{background:var(--card2);cursor:default}
 .toast.bad{border-left-color:var(--red)}
 #toasts{position:fixed;bottom:18px;right:18px;z-index:60}
 @media (max-width:760px){.tiles{grid-template-columns:repeat(2,1fr)}.actions{width:100%}}
+.acct{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.acct:last-child{border-bottom:0}
+.btn.sm{padding:5px 10px;font-size:13px}
+.card .row2 input, .card input{background:var(--card2);border:1px solid var(--line);color:var(--text);border-radius:9px;padding:9px 11px;font:inherit}

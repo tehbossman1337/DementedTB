@@ -49,6 +49,12 @@ MIGRATIONS = [
             id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, ts TEXT, status TEXT, note TEXT DEFAULT ''
         );
     """),
+    ("0005_mail", """
+        CREATE TABLE IF NOT EXISTS mail_accounts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE NOT NULL, host TEXT DEFAULT '', port INTEGER DEFAULT 993,
+            enabled INTEGER NOT NULL DEFAULT 1, last_sync TEXT DEFAULT '', last_error TEXT DEFAULT '', created_at TEXT
+        );
+    """),
 ]
 
 

@@ -380,5 +380,58 @@ check("catalog is newest-first", cat["sets"] == sorted(cat["sets"], key=lambda s
 st, body = _noproxy_get(B + "/api/catalog")
 check("api serves the catalog", st == 200 and len(json.loads(body)["sets"]) >= 60)
 
+# ---- IMAP mail fetch (reads your own confirmation emails into orders) ------
+from tbx import mail as ml  # noqa: E402 (registers mail API routes)
+
+check("mail: known providers map to a host", ml.host_for("me@icloud.com") == "imap.mail.me.com" and ml.host_for("x@gmail.com") == "imap.gmail.com")
+check("mail: unknown domain needs an explicit host", ml.host_for("me@weird.example") == "")
+
+_aid = ml.add_account(c, "shop@icloud.com", "abcd-efgh-ijkl-mnop")
+check("mail: account added with detected host", any(a["email"] == "shop@icloud.com" and a["host"] == "imap.mail.me.com" for a in ml.list_accounts(c)))
+check("mail: password is saved (not shown back raw in the list)", all("password" not in a for a in ml.list_accounts(c)) and db.get(c, f"mailpw:{_aid}") == "abcd-efgh-ijkl-mnop")
+
+# a fake IMAP client serving a couple of folders of sample emails
+def _eml(frm, subj, body):
+    return (f"From: {frm}\r\nSubject: {subj}\r\nDate: Wed, 31 Dec 2026 10:00:00 -0500\r\n"
+            f"Content-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n").encode()
+class FakeClient:
+    def __init__(self, mailboxes):
+        self.mailboxes = mailboxes  # {folder: [(uid, raw), ...]}
+        self.closed = False
+    def folders(self):
+        return list(self.mailboxes)
+    def fetch_new(self, folder, last_uid):
+        return [(uid, raw) for uid, raw in self.mailboxes.get(folder, []) if uid > last_uid]
+    def close(self):
+        self.closed = True
+
+_box = {
+    "INBOX": [(10, _eml("Target <orders@oe1.target.com>", "order #902003900000001", "Thanks for your order! Order #902003900000001 Total $20.00")),
+              (11, _eml("Newsletter <news@promo.example>", "Deals!", "Shop our weekend sale. Unsubscribe."))],
+    "Receipts": [(5, _eml("Amazon.com <auto-confirm@amazon.com>", "Your order", "Thank you for your order. Order # 112-7777777-7777777 Order total: $42.00"))],
+}
+_fake = FakeClient(_box)
+_before_orders = c.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
+_s = ml.sync_account(c, ml.list_accounts(c)[0], opener=lambda acct, pw: _fake)
+check("mail: sync fetched new mail and filed orders", _s["orders"] == 2 and _s["fetched"] == 3, _s)
+check("mail: the newsletter was not filed as an order", c.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == _before_orders + 2)
+check("mail: the order numbers came through", c.execute("SELECT COUNT(*) FROM orders WHERE order_number IN ('902003900000001','112-7777777-7777777')").fetchone()[0] == 2)
+check("mail: the client was closed", _fake.closed)
+# re-sync with the same UIDs fetches nothing (UID high-water mark remembered)
+_s2 = ml.sync_account(c, ml.list_accounts(c)[0], opener=lambda acct, pw: FakeClient(_box))
+check("mail: already-seen mail is not re-fetched", _s2["fetched"] == 0)
+# a newer message is picked up incrementally
+_box["INBOX"].append((20, _eml("Walmart <help@walmart.com>", "order", "Thanks for your order. Order number: 2000900000001 Total $9.99")))
+_s3 = ml.sync_account(c, ml.list_accounts(c)[0], opener=lambda acct, pw: FakeClient(_box))
+check("mail: only the new message is fetched next time", _s3["fetched"] == 1 and _s3["orders"] == 1)
+# a failing connection is recorded, not crashed
+def _boom(acct, pw):
+    raise OSError("connection refused")
+_t = ml.sync_all(c, opener=_boom)
+check("mail: a failed account is recorded, sync keeps going", any(a["last_error"] for a in ml.list_accounts(c)))
+# removing an account clears its password + uid marks
+ml.remove_account(c, _aid)
+check("mail: removing an account clears its secrets", db.get(c, f"mailpw:{_aid}", "") == "" and not any(a["id"] == _aid for a in ml.list_accounts(c)))
+
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

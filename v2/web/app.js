@@ -20,7 +20,7 @@ const STATUS = {
 };
 const pill = s => { const [t, c] = STATUS[s] || [s, "#9ca3af"]; return `<span class="pill" style="--c:${c}">${esc(t)}</span>`; };
 
-const NAV = [["home", "Home", "◆"], ["inventory", "Inventory", "▦"], ["orders", "Orders", "✦"]];
+const NAV = [["home", "Home", "◆"], ["inventory", "Inventory", "▦"], ["orders", "Orders", "✦"], ["settings", "Settings", "⚙"]];
 const PAGES = {};
 let route = "home";
 
@@ -176,6 +176,52 @@ async function orderDrawer(id) {
     <h4>Items</h4>${o.items.length ? `<ul class="items">${o.items.map(i => `<li><span>${esc(i.name)}</span><span>×${i.qty} ${money(i.price)}</span></li>`).join("")}</ul>` : '<p class="muted">None read from the email.</p>'}
     <h4>History</h4><ul class="timeline">${o.events.map(e => `<li>${pill(e.status)}<span class="sub">${esc((e.ts || "").replace("T", " ").slice(0, 16))}</span><span>${esc(e.note)}</span></li>`).join("")}</ul>`;
   dr.classList.add("open"); $("[data-close]", dr).onclick = () => dr.classList.remove("open");
+}
+
+// ---- Settings (email accounts + phone pairing) ----
+PAGES.settings = async (v) => {
+  v.innerHTML = `<div class="card"><h2>Email accounts</h2>
+      <p>Toolbox reads your own order confirmations to track orders. Use an app-specific password, not your main one.</p>
+      <div id="mail-list"></div>
+      <div class="row2" style="margin-top:12px"><input id="m-email" placeholder="you@icloud.com"><input id="m-pw" type="password" placeholder="app password"></div>
+      <input id="m-host" placeholder="IMAP host (auto for iCloud/Gmail/Outlook/Yahoo)" style="margin-top:8px;width:100%">
+      <div class="mfoot"><button class="btn" id="m-sync">Sync now</button><span style="flex:1"></span><button class="btn p" id="m-add">Add account</button></div>
+    </div>
+    <div class="card" style="margin-top:18px"><h2>Phone access</h2><div id="phone-box">…</div></div>`;
+  await loadMail(); await loadPhone();
+  $("#m-add").onclick = async () => {
+    try { await api("/api/mail/add", { email: $("#m-email").value, password: $("#m-pw").value, host: $("#m-host").value }); toast("Account added"); $("#m-email").value = $("#m-pw").value = $("#m-host").value = ""; loadMail(); }
+    catch (e) { toast(e.message, true); }
+  };
+  $("#m-sync").onclick = async () => { $("#m-sync").textContent = "Syncing…"; try { const r = await api("/api/mail/sync", {}); toast(`Synced — ${r.orders} order(s) from ${r.fetched} new email(s)`); } catch (e) { toast(e.message, true); } $("#m-sync").textContent = "Sync now"; loadMail(); };
+};
+async function loadMail() {
+  const d = await api("/api/mail/accounts");
+  $("#mail-list").innerHTML = d.accounts.length ? d.accounts.map(a => `<div class="acct" data-id="${a.id}">
+    <div><b>${esc(a.email)}</b><div class="sub">${esc(a.host)}${a.last_sync ? " · synced " + esc(a.last_sync.replace("T", " ").slice(0, 16)) : " · not synced yet"}${a.last_error ? ` · <span style="color:var(--red)">${esc(a.last_error)}</span>` : ""}</div></div>
+    <div><button class="btn sm" data-tog>${a.enabled ? "On" : "Off"}</button><button class="link" data-rm>Remove</button></div></div>`).join("")
+    : `<div class="sub">No accounts yet.</div>`;
+  $$("#mail-list .acct").forEach(el => {
+    const id = +el.dataset.id, a = d.accounts.find(x => x.id === id);
+    $("[data-tog]", el).onclick = async () => { await api("/api/mail/enable", { id, on: !a.enabled }); loadMail(); };
+    $("[data-rm]", el).onclick = async () => { await api("/api/mail/remove", { id }); loadMail(); };
+  });
+}
+async function loadPhone() {
+  const s = await api("/api/phone/status");
+  const box = $("#phone-box");
+  if (!s.enabled) {
+    box.innerHTML = `<p>Let the iPhone app reach this Mac to scan into inventory.</p><button class="btn p" id="ph-on">Turn on</button>`;
+    $("#ph-on").onclick = async () => { await api("/api/phone/enable", { on: true }); loadPhone(); };
+    return;
+  }
+  box.innerHTML = `<p>In the DT Scanner app, enter this address and code:</p>
+    <div class="kv"><span>Address</span><b class="mono">${(s.addresses[0] || "this-mac.local:8765")}</b>
+      <span>Pairing code</span><b class="mono" style="font-size:20px;letter-spacing:3px">${s.code || "— tap New code —"}</b></div>
+    <div class="mfoot"><button class="btn" id="ph-code">New code</button><span style="flex:1"></span><button class="link" id="ph-off">Turn off</button></div>
+    ${s.addresses.length > 1 ? `<div class="sub" style="margin-top:8px">Other addresses: ${s.addresses.slice(1).map(esc).join(", ")}</div>` : ""}`;
+  $("#ph-code").onclick = async () => { await api("/api/phone/code", {}); loadPhone(); };
+  $("#ph-off").onclick = async () => { await api("/api/phone/enable", { on: false }); loadPhone(); };
 }
 
 async function boot() { renderNav(); go("home"); }

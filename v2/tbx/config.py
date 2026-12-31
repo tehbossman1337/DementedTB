@@ -8,6 +8,7 @@ import sys
 
 APP_NAME = "Demented Toolbox"
 BUNDLE_ID = "com.dementedtoolbox.app"
+REPO = "tehbossman1337/DementedTB"
 VERSION = "2.0.0"
 
 

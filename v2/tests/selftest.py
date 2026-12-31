@@ -152,5 +152,106 @@ for junk in ["", "   ", "<html></html>", "\x00\x01 garbage", "Order", "$", "1Z",
     r = parsers.parse("x <x@x.com>", junk, junk)
     check(f"parser is safe on junk {junk!r:.20}", isinstance(r, tuple) and (r[0] is None or isinstance(r[0], dict)))
 
+# ---- updater (the swap must never break the app) ---------------------------
+from tbx import updater  # noqa: E402
+
+_rel = {"tag_name": "build-42", "body": "Faster scanning",
+        "assets": [{"name": "DementedToolbox-mac-arm64.dmg", "browser_download_url": "http://x/arm", "size": 100},
+                   {"name": "DementedToolbox-mac-intel.dmg", "browser_download_url": "http://x/intel", "size": 110}]}
+check("updater sees a newer build", updater.compare(41, _rel, "arm64")["update"] is True)
+check("updater picks the arch-specific dmg", updater.compare(41, _rel, "arm64")["name"].endswith("arm64.dmg")
+      and updater.compare(41, _rel, "intel")["name"].endswith("intel.dmg"))
+check("updater does not downgrade / re-update same build", updater.compare(42, _rel, "arm64")["update"] is False)
+check("updater carries release notes", updater.compare(41, _rel)["notes"] == "Faster scanning")
+check("updater handles a release with no dmg", updater.compare(1, {"tag_name": "build-9", "assets": []})["update"] is False)
+
+# swap: new bundle replaces old, old data dir is untouched
+_work = tempfile.mkdtemp()
+def _mkapp(path, marker):
+    os.makedirs(os.path.join(path, "Contents", "MacOS"), exist_ok=True)
+    with open(os.path.join(path, "Contents", "version.txt"), "w") as f:
+        f.write(marker)
+_tgt = os.path.join(_work, "Demented Toolbox.app"); _mkapp(_tgt, "v1")
+_stg = os.path.join(_work, "staged.app"); _mkapp(_stg, "v2")
+updater.swap(_tgt, _stg)
+check("swap replaces the bundle in place", open(os.path.join(_tgt, "Contents", "version.txt")).read() == "v2")
+check("swap leaves no .old or staged dir behind", not os.path.exists(_tgt + ".old") and not os.path.exists(_stg))
+
+# swap rollback: if the new bundle can't move in, the old one must come back intact
+_tgt2 = os.path.join(_work, "app2.app"); _mkapp(_tgt2, "orig")
+try:
+    updater.swap(_tgt2, os.path.join(_work, "does-not-exist.app"))
+    check("swap refuses a missing staged bundle", False)
+except FileNotFoundError:
+    check("swap refuses a missing staged bundle", True)
+check("after a failed swap the original bundle is intact", open(os.path.join(_tgt2, "Contents", "version.txt")).read() == "orig")
+
+# apply_update waits for the old process to die, THEN swaps, THEN relaunches
+import subprocess as _sp, threading as _th
+_proc = _sp.Popen(["sleep", "30"])
+_th.Timer(0.6, _proc.terminate).start()  # the "old app" quits shortly
+_tgt3 = os.path.join(_work, "app3.app"); _mkapp(_tgt3, "old")
+_stg3 = os.path.join(_work, "staged3.app"); _mkapp(_stg3, "new")
+_launched = []
+_t0 = time.time()
+updater.apply_update(_proc.pid, _stg3, _tgt3, relaunch=lambda p: _launched.append(p), wait_timeout=10)
+check("apply_update waited for the old app to exit first", time.time() - _t0 >= 0.5)
+check("apply_update swapped in the new build", open(os.path.join(_tgt3, "Contents", "version.txt")).read() == "new")
+check("apply_update relaunched the app", _launched == [_tgt3])
+
+# the whole point: data lives outside the bundle, so none of this could have touched it
+check("user data survives an update untouched", db.get(db.connect(), "before") == "1")
+
+# ---- inventory + the barcode-memory scan flow ------------------------------
+from tbx import inventory as inv  # noqa: E402  (import also registers the inventory API routes)
+
+check("upc is normalized to digits", inv.norm_upc(" 8-20650 59321 x") == "82065059321")
+
+# first scan of an unknown barcode -> unmatched (phone would prompt for a name)
+r = inv.scan(c, "820650593215")
+check("unknown barcode scans as unmatched", r["matched"] is False and r["upc"] == "820650593215")
+
+# name it once -> remembered forever + put into stock
+it = inv.name_upc(c, "820650593215", "Scarlet & Violet 151 Elite Trainer Box", qty=1, cost=39.99, price=59.99,
+                  set_name="SV 151", product_type="ETB")
+check("naming a barcode stocks it", it["qty"] == 1 and it["name"].startswith("Scarlet") and it["cost"] == 39.99)
+check("the barcode is now remembered", (inv.known_upc(c, "820650593215") or {}).get("product_type") == "ETB")
+
+# scanning it again just bumps the stock (no duplicate item)
+r2 = inv.scan(c, "82065059321 5")  # stray space, same code
+check("re-scan matches and increments", r2["matched"] and r2["item"]["qty"] == 2)
+check("re-scan did not create a duplicate", len(inv.list_items(c, "151")) == 1)
+
+# a brand-new product with no barcode
+man = inv.create(c, "Obsidian Flames Booster Box", qty=1, cost=99.0, price=139.0, set_name="Obsidian Flames", product_type="Booster Box")
+check("manual item created", man["qty"] == 1 and man["upc"] == "")
+
+# adjust / set / update
+check("adjust changes stock", inv.add_qty(c, it["id"], 3)["qty"] == 5)
+check("stock can't go negative", inv.add_qty(c, it["id"], -999)["qty"] == 0)
+check("set qty is exact", inv.set_qty(c, it["id"], 7)["qty"] == 7)
+check("update edits fields", inv.update(c, it["id"], {"price": "64.99", "notes": "sealed"})["price"] == 64.99)
+
+# search + summary
+check("search finds by name", any("151" in i["name"] for i in inv.list_items(c, "151")))
+check("search finds by set", len(inv.list_items(c, "Obsidian")) == 1)
+s = inv.summary(c)
+check("summary totals units and value", s["units"] == 7 + 1 and s["retail_value"] == round(7 * 64.99 + 1 * 139.0, 2), s)
+
+# remove
+inv.remove(c, man["id"])
+check("remove deletes the item", len(inv.list_items(c, "Obsidian")) == 0)
+
+# over the live API: scan -> name -> list
+st, body = _noproxy_get(B + "/api/inventory/scan", data={"upc": "195166270319"})
+check("api scan returns unmatched for a new code", st == 200 and json.loads(body)["matched"] is False)
+st, body = _noproxy_get(B + "/api/inventory/name", data={"upc": "195166270319", "name": "Prismatic Evolutions ETB", "qty": 2, "price": 49.99})
+check("api name stocks the item", st == 200 and json.loads(body)["item"]["qty"] == 2)
+st, body = _noproxy_get(B + "/api/inventory/scan", data={"upc": "195166270319"})
+check("api re-scan increments", st == 200 and json.loads(body)["item"]["qty"] == 3)
+st, body = _noproxy_get(B + "/api/inventory?q=Prismatic")
+d = json.loads(body)
+check("api list + summary", st == 200 and any("Prismatic" in i["name"] for i in d["items"]) and d["summary"]["units"] >= 3)
+
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

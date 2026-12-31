@@ -19,6 +19,19 @@ MIGRATIONS = [
     ("0002_kv", """
         CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '');
     """),
+    ("0003_inventory", """
+        CREATE TABLE IF NOT EXISTS inventory (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            upc TEXT DEFAULT '', name TEXT NOT NULL, set_name TEXT DEFAULT '', product_type TEXT DEFAULT '',
+            qty INTEGER NOT NULL DEFAULT 0, cost REAL, price REAL, retailer TEXT DEFAULT '', notes TEXT DEFAULT '',
+            created_at TEXT, updated_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS ix_inventory_upc ON inventory(upc);
+        CREATE TABLE IF NOT EXISTS upc_map (
+            upc TEXT PRIMARY KEY, name TEXT NOT NULL, set_name TEXT DEFAULT '', product_type TEXT DEFAULT '',
+            source TEXT DEFAULT 'manual', created_at TEXT
+        );
+    """),
 ]
 
 
@@ -148,7 +161,7 @@ def restore(path):
 def counts():
     c = connect()
     out = {}
-    for t in ("orders", "inventory", "checkouts"):
+    for t in ("orders", "inventory"):
         try:
             out[t] = c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
         except sqlite3.Error:

@@ -7,10 +7,21 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from tbx import config, server
+from tbx import config, server, inventory  # noqa: F401 (inventory import registers its API routes)
 
 
 def main():
+    if "--apply-update" in sys.argv:
+        # Detached helper: wait for the old app to quit, swap in the new bundle, relaunch. Then this process exits.
+        from tbx import updater
+        i = sys.argv.index("--apply-update")
+        pid, staged, target = sys.argv[i + 1], sys.argv[i + 2], sys.argv[i + 3]
+        try:
+            updater.apply_update(int(pid), staged, target)
+        except Exception as e:
+            config.log("update helper failed: " + str(e))
+        return
+
     port = server.serve_in_thread(8765)
     url = f"http://127.0.0.1:{port}"
     config.log(f"server up on {url} (build {config.BUILD})")

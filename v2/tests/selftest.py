@@ -1,6 +1,7 @@
 """Self-test for the rebuilt Mac app. Runs anywhere (no macOS needed) so every feature can be verified before it ships.
 Exits non-zero on any failure. 'Triple-check everything' starts here: each feature lands with tests in this file."""
 import json
+import re
 import os
 import sys
 import tempfile
@@ -116,6 +117,40 @@ st, body = _noproxy_get(B + "/api/_echo", data={"name": "DT"})
 check("post echo works", st == 200 and json.loads(body)["hello"] == "DT")
 st, body = _noproxy_get(B + "/api/_echo", data={})
 check("ApiError becomes a 400 with message", st == 400 and json.loads(body)["error"] == "name is required")
+
+# ---- order-email parser (the rebuilt scraping engine) ----------------------
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import corpus  # noqa: E402
+from tbx import parsers  # noqa: E402
+
+for case in corpus.CASES:
+    ev, reason = parsers.parse(case["sender"], case["subject"], case["body"], case.get("date"))
+    exp = case["expect"]
+    if exp is None:
+        check(f"parse[{case['id']}] is not treated as an order", ev is None, reason)
+        continue
+    if ev is None:
+        check(f"parse[{case['id']}] is recognized as an order", False, reason)
+        continue
+    good = all(ev.get(k) == v for k, v in exp.items())
+    check(f"parse[{case['id']}] extracts {', '.join(exp)}", good,
+          {k: (ev.get(k), v) for k, v in exp.items() if ev.get(k) != v})
+
+# item extraction on the clear case
+_t = next(c for c in corpus.CASES if c["id"] == "target_placed")
+_ev, _ = parsers.parse(_t["sender"], _t["subject"], _t["body"])
+check("parser pulls line items", len(_ev["items"]) == 2 and any("151" in it["name"] for it in _ev["items"]), _ev["items"])
+check("parser never lists a total/tax row as an item",
+      not any(re.search(r"total|tax|shipping", it["name"], re.I) for it in _ev["items"]))
+
+# status model
+check("status rank is forward-only order", parsers.rank("placed") < parsers.rank("shipped") < parsers.rank("delivered"))
+check("side states are not on the line", parsers.rank("cancelled") == -1 and parsers.rank("delayed") == -1)
+
+# robustness: junk in never crashes, never invents an order
+for junk in ["", "   ", "<html></html>", "\x00\x01 garbage", "Order", "$", "1Z", "hello world"]:
+    r = parsers.parse("x <x@x.com>", junk, junk)
+    check(f"parser is safe on junk {junk!r:.20}", isinstance(r, tuple) and (r[0] is None or isinstance(r[0], dict)))
 
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

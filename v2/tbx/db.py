@@ -32,6 +32,23 @@ MIGRATIONS = [
             source TEXT DEFAULT 'manual', created_at TEXT
         );
     """),
+    ("0004_orders", """
+        CREATE TABLE IF NOT EXISTS orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            retailer TEXT DEFAULT '', order_number TEXT DEFAULT '', status TEXT DEFAULT 'placed',
+            total REAL, tracking TEXT DEFAULT '', carrier TEXT DEFAULT '',
+            to_inventory INTEGER NOT NULL DEFAULT 0,
+            placed_at TEXT, created_at TEXT, updated_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS ix_orders_key ON orders(retailer, order_number);
+        CREATE INDEX IF NOT EXISTS ix_orders_tracking ON orders(tracking);
+        CREATE TABLE IF NOT EXISTS order_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, name TEXT, qty INTEGER DEFAULT 1, price REAL
+        );
+        CREATE TABLE IF NOT EXISTS order_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, ts TEXT, status TEXT, note TEXT DEFAULT ''
+        );
+    """),
 ]
 
 

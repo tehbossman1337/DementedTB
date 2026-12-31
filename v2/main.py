@@ -7,7 +7,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from tbx import config, server, inventory  # noqa: F401 (inventory import registers its API routes)
+from tbx import config, server, inventory, orders  # noqa: F401 (imports register their API routes)
 
 
 def main():

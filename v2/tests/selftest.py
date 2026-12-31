@@ -253,5 +253,76 @@ st, body = _noproxy_get(B + "/api/inventory?q=Prismatic")
 d = json.loads(body)
 check("api list + summary", st == 200 and any("Prismatic" in i["name"] for i in d["items"]) and d["summary"]["units"] >= 3)
 
+# ---- orders: build from emails, forward-only status, delivery -> stock -----
+from tbx import orders as ords  # noqa: E402 (registers order API routes)
+
+# a fresh placed order from a Target confirmation
+_tp = next(x for x in corpus.CASES if x["id"] == "target_placed")
+res = ords.ingest(c, _tp["sender"], _tp["subject"], _tp["body"])
+o = res["order"]
+check("order created from a placed email", o and o["status"] == "placed" and o["order_number"] == "902003976659447")
+check("order captured its items + total", len(o["items"]) == 2 and o["total"] == 118.79)
+_oid = o["id"]
+
+# a shipped email for the same order advances it and adds tracking
+_ts = next(x for x in corpus.CASES if x["id"] == "target_shipped")
+ords.ingest(c, _ts["sender"], _ts["subject"], _ts["body"])
+o = ords._order(c, _oid)
+check("same order advances placed -> shipped", o["status"] == "shipped" and o["tracking"] == "1Z999AA10123456784")
+
+# a (stray) second placed email must NOT rewind status, and must not duplicate the order
+ords.ingest(c, _tp["sender"], _tp["subject"], _tp["body"])
+o = ords._order(c, _oid)
+check("status never moves backward", o["status"] == "shipped")
+check("no duplicate order", len([x for x in ords.list_orders(c) if x["order_number"] == "902003976659447"]) == 1)
+
+# delivery flows the items into inventory, once
+_before = inv.summary(c)["units"]
+_td = next(x for x in corpus.CASES if x["id"] == "target_delivered")
+ords.ingest(c, _td["sender"], _td["subject"], _td["body"])
+o = ords._order(c, _oid)
+check("order reaches delivered", o["status"] == "delivered")
+check("delivered items were added to stock", inv.summary(c)["units"] == _before + 2, (_before, inv.summary(c)["units"]))
+check("stock pulled cost from the order", any(i["cost"] == 49.99 for i in inv.list_items(c, "151")))
+# a second delivered email must not double-stock
+ords.ingest(c, _td["sender"], _td["subject"], _td["body"])
+check("delivery stocks only once", inv.summary(c)["units"] == _before + 2)
+
+# a carrier-only email matches the order by tracking number
+_ud = next(x for x in corpus.CASES if x["id"] == "ups_delivered")
+r = ords.ingest(c, _ud["sender"], _ud["subject"], _ud["body"])
+check("carrier email matches an order by tracking", r["order"] is not None and r["order"]["id"] == _oid)
+r = ords.ingest(c, "UPS <pkginfo@ups.com>", "On the way", "Tracking 1Z000ZZ99000000000 is moving.")
+check("carrier email for an unknown package is ignored", r["order"] is None)
+
+# cancelled is recorded without pretending it un-delivered
+_c2 = db.connect()
+ords.ingest(_c2, "Target <orders@oe1.target.com>", "Order confirmed #902003111111111", "Thanks for your order! Order #902003111111111 Total $10.00")
+ords.ingest(_c2, "Target <orders@oe1.target.com>", "Canceled", "Your order #902003111111111 has been canceled.")
+_oc = next(x for x in ords.list_orders(_c2) if x["order_number"] == "902003111111111")
+check("cancellation is recorded as the status", _oc["status"] == "cancelled")
+
+# auto-stock can be turned off
+db.put(c, ords.AUTO_STOCK_KEY, "0")
+_u2 = inv.summary(c)["units"]
+ords.ingest(c, "Walmart <help@walmart.com>", "Delivered", "Your order number: 2000999999999 was delivered. Item A Qty 1 $5.00")
+# (placed+delivered in one email -> delivered; with auto-stock off, no change to stock)
+check("auto-stock off means delivery doesn't change stock", inv.summary(c)["units"] == _u2)
+db.put(c, ords.AUTO_STOCK_KEY, "1")
+
+# ingest a whole raw RFC822 email (what IMAP returns)
+_raw = ("From: Best Buy <BestBuyInfo@emailinfo.bestbuy.com>\r\nSubject: Thanks for your order\r\n"
+        "Date: Wed, 31 Dec 2026 10:00:00 -0500\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+        "Thanks for your order! Order number: BBY01-806999888777 Total $25.00\r\n").encode()
+r = ords.ingest_raw(c, _raw)
+check("raw email ingests into an order", r["order"] and r["order"]["order_number"] == "BBY01-806999888777")
+
+# over the API
+st, body = _noproxy_get(B + "/api/orders/ingest", data={"sender": "GameStop <orders@email.gamestop.com>",
+                                                        "subject": "Your GameStop order", "body": "Thanks for your order. Order number: 1239999999"})
+check("api ingest works", st == 200 and json.loads(body)["order"]["retailer"] == "GameStop")
+st, body = _noproxy_get(B + "/api/orders")
+check("api lists orders with a summary", st == 200 and json.loads(body)["summary"]["total"] >= 1)
+
 print(f"\n{ok} passed, {fail} failed")
 sys.exit(1 if fail else 0)

@@ -33,8 +33,9 @@ jobs:
         run: |
           npm install -g playwright@1 >/dev/null && npx playwright install webkit
           export NODE_PATH=$(npm root -g)
-          DT_DATA=$(mktemp -d) DT_HEADLESS=1 python3 main.py --server-only & echo $! > /tmp/srv.pid
-          sleep 3
+          DT_DATA=$(mktemp -d) DT_HEADLESS=1 python3 main.py --server-only > /tmp/srv.log 2>&1 & echo $! > /tmp/srv.pid
+          for i in $(seq 40); do curl -fsS http://127.0.0.1:8765/api/health >/dev/null 2>&1 && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8765/api/health || { echo "server did not come up:"; cat /tmp/srv.log; exit 1; }
           python3 tests/ci_seed.py
           ENG=webkit node tests/ui_pages.js
           kill "$(cat /tmp/srv.pid)" || true

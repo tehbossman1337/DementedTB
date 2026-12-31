@@ -1,0 +1,35 @@
+"""Entry point for the Mac app: start the local server, then open the window pointed at it.
+
+Headless (CI, tests, or no display) just runs the server. The window uses pywebview (WKWebView on macOS)."""
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from tbx import config, server
+
+
+def main():
+    port = server.serve_in_thread(8765)
+    url = f"http://127.0.0.1:{port}"
+    config.log(f"server up on {url} (build {config.BUILD})")
+
+    if "--server-only" in sys.argv or os.environ.get("DT_HEADLESS") == "1":
+        while True:
+            time.sleep(3600)
+
+    try:
+        import webview
+    except Exception:
+        config.log("pywebview not available; running server-only. Open " + url)
+        while True:
+            time.sleep(3600)
+
+    win = webview.create_window(config.APP_NAME, url, width=1280, height=820, min_size=(900, 600))
+    webview.start()
+    _ = win
+
+
+if __name__ == "__main__":
+    main()

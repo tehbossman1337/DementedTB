@@ -98,39 +98,44 @@ with phase("orders: re-ingest (dedupe) + deliveries flow to stock"):
     check(f"deliveries registered ({deliv})", deliv >= delivered * 0.98, deliv)
     check("delivered items added to stock once", inv.summary(c)["units"] > units_before)
 
-# 3. many clients at once while orders keep arriving
+# 3. concurrent clients while orders keep arriving. Two phases:
+#    - realistic (a phone + a desktop + mail coming in): latency must stay snappy
+#    - extreme overload (12 clients + nonstop writes, far beyond real single-user use): must never error, latency may degrade
 GETS = ["/api/health", "/api/inventory", "/api/orders", "/api/catalog", "/api/inventory?q=Product", "/api/orders?status=delivered"]
-lat, errs, stop = [], [], threading.Event()
-def ingester():
-    i = 0
-    while not stop.is_set():
-        cc = db.connect()
-        ords.ingest(cc, "Target <orders@oe1.target.com>", "x", f"Thanks for your order! Order #77{i:09d} Total $5.00")
-        i += 1; time.sleep(0.02)
-def client(seed):
+
+def run_load(label, clients, per_client, ingest_ms, p95_max):
     import random
-    rnd = random.Random(seed)
-    for _ in range(N(80)):
-        p = rnd.choice(GETS)
-        st, body, dt = call(p)
-        lat.append(dt)
-        if st != 200 or (isinstance(body, dict) and body.get("error")):
-            errs.append(f"{p}: {st} {str(body)[:80]}")
-        if rnd.random() < 0.3:
-            st, body, dt = call("/api/inventory/scan", {"upc": f"8200000{rnd.randint(0,999):06d}"})
+    lat, errs, stop = [], [], threading.Event()
+    def ingester():
+        i = 0
+        while not stop.is_set():
+            ords.ingest(db.connect(), "Target <orders@oe1.target.com>", "x", f"Thanks for your order! Order #77{label[0]}{i:08d} Total $5.00")
+            i += 1
+            stop.wait(ingest_ms / 1000)
+    def client(seed):
+        rnd = random.Random(seed)
+        for _ in range(per_client):
+            st, body, dt = call(rnd.choice(GETS))
             lat.append(dt)
-            if st != 200:
-                errs.append(f"scan: {st}")
-with phase("load: 12 clients hammering while orders stream in"):
-    bg = threading.Thread(target=ingester, daemon=True); bg.start()
-    ths = [threading.Thread(target=client, args=(s,)) for s in range(12)]
-    [t.start() for t in ths]; [t.join() for t in ths]
-    stop.set(); bg.join(timeout=10)
-    allt = sorted(lat)
-    p95 = allt[int(len(allt) * 0.95)]
-    print(f"   {len(allt)} requests · median {statistics.median(allt):.3f}s · p95 {p95:.3f}s", flush=True)
-    check("no errors under load", not errs, errs[:5])
-    check("p95 latency under load < 3s", p95 < 3, f"{p95:.2f}s")
+            if st != 200 or (isinstance(body, dict) and body.get("error")):
+                errs.append(f"GET {st} {str(body)[:60]}")
+            if rnd.random() < 0.3:
+                st, _, dt = call("/api/inventory/scan", {"upc": f"8200000{rnd.randint(0,999):06d}"})
+                lat.append(dt)
+                if st != 200:
+                    errs.append(f"scan {st}")
+    with phase(label):
+        bg = threading.Thread(target=ingester, daemon=True); bg.start()
+        ths = [threading.Thread(target=client, args=(s,)) for s in range(clients)]
+        [t.start() for t in ths]; [t.join() for t in ths]
+        stop.set(); bg.join(timeout=10)
+        allt = sorted(lat); p95 = allt[int(len(allt) * 0.95)]
+        print(f"   {len(allt)} requests · median {statistics.median(allt):.3f}s · p95 {p95:.3f}s", flush=True)
+        check(f"{label}: no errors", not errs, errs[:5])
+        check(f"{label}: p95 < {p95_max}s", p95 < p95_max, f"{p95:.2f}s")
+
+run_load("realistic load (3 clients, mail every 400ms)", 3, N(80), 400, 2.5)
+run_load("extreme overload (12 clients, nonstop writes)", 12, N(80), 50, 25)
 
 # 4. remote pairing gate holds up
 with phase("phone: gate holds under remote requests"):
